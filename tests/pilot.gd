@@ -1,0 +1,375 @@
+extends Node
+# Drives the finished game without a person: real mouse and key events, pictures of the window, checks, exit code.
+# rts.exe -- --pilot=tour --out=C:/some/folder        web: index.html?pilot=tour
+const Sim = preload("res://rules/sim.gd")
+const D = preload("res://rules/data.gd")
+const Map = preload("res://rules/map.gd")
+const General = preload("res://bot/general.gd")
+const Lib = preload("res://tests/lib.gd")
+
+var main: Node
+var what := "tour"
+var args: PackedStringArray = []
+var out := ""
+var failed: Array = []
+var at := Vector2.ZERO
+
+func opt(k: String, other := "") -> String:
+	for a in args:
+		if a.begins_with("--" + k + "="):
+			return a.substr(k.length() + 3)
+	return other
+
+func note(s: String) -> void:
+	print("PILOT ", s)
+
+func check(ok: bool, s: String) -> void:
+	note(("ok    " if ok else "FAIL  ") + s)
+	if not ok:
+		failed.append(s)
+
+func _ready() -> void:
+	out = opt("out")
+	await wait(0.4)
+	match what:
+		"bench":
+			for line in Lib.bench(int(opt("steps", "2400"))).split("\n"):
+				note(line)
+		"tour": await tour()
+		"watch": await watch()
+		"bridge": await bridge()
+	note("END %s" % ("no errors" if failed.is_empty() else "%d failed" % failed.size()))
+	if not main.web:
+		get_tree().quit(0 if failed.is_empty() else 1)
+
+func wait(sec: float) -> void:
+	await get_tree().create_timer(sec).timeout
+
+func shot(name_: String) -> void:
+	await RenderingServer.frame_post_draw
+	if out != "":
+		get_viewport().get_texture().get_image().save_png(out.path_join(name_ + ".png"))
+		note("picture " + name_)
+
+# ---- input as the window would send it ---------------------------------------------------------
+func move(p: Vector2) -> void:
+	var e := InputEventMouseMotion.new()
+	e.position = p
+	e.global_position = p
+	e.relative = p - at
+	at = p
+	Input.parse_input_event(e)
+	await get_tree().process_frame
+
+func button(p: Vector2, down: bool, which := MOUSE_BUTTON_LEFT, shift := false) -> void:
+	var e := InputEventMouseButton.new()
+	e.position = p
+	e.global_position = p
+	e.button_index = which
+	e.pressed = down
+	e.shift_pressed = shift
+	Input.parse_input_event(e)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+func click(p: Vector2, which := MOUSE_BUTTON_LEFT, shift := false) -> void:
+	await move(p)
+	await button(p, true, which, shift)
+	await button(p, false, which, shift)
+
+func drag(a: Vector2, b: Vector2) -> void:
+	await move(a)
+	await button(a, true)
+	for k in 6:
+		await move(a.lerp(b, (k + 1) / 6.0))
+	await button(b, false)
+
+func key(k: Key, ctrl := false, shift := false) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		e.keycode = k
+		e.pressed = down
+		e.ctrl_pressed = ctrl
+		e.shift_pressed = shift
+		Input.parse_input_event(e)
+		await get_tree().process_frame
+		await get_tree().process_frame
+
+func tile(x: float, y: float) -> Vector2:
+	return main.world.to_screen(Vector2(x, y))
+
+func on_map(x: float, y: float) -> Vector2:
+	var r: Rect2 = main.hud.map_rect
+	return r.position + Vector2(x, y) * r.size.x / 160.0
+
+func until(f: Callable, sec: float) -> bool:           # seconds of the match
+	var from: int = main.sim.t
+	while not f.call():
+		if main.sim.t - from > sec * 20.0 or main.sim.winner >= 0:
+			return false
+		await get_tree().process_frame
+	return true
+
+func units(role: int, side := 0) -> Array:
+	var l: Array = []
+	var s: Sim = main.sim
+	for i in s.n_units:
+		if s.alive[i] == 1 and s.side[i] == side and Sim.t_role[s.type[i]] == role:
+			l.append(i)
+	return l
+
+func building(k: String, side := 0) -> int:
+	var s: Sim = main.sim
+	for i in range(Sim.UMAX, Sim.UMAX + s.n_builds):
+		if s.alive[i] == 1 and s.side[i] == side and Sim.keys[s.type[i]] == k:
+			return i
+	return -1
+
+func place_for(k: String, x: float, y: float) -> Vector2:     # a free place near a point, as an eye would find it
+	var s: Sim = main.sim
+	var ty: int = Sim.tid[k]
+	var z: int = Sim.ty_def[ty].size
+	for r in range(0, 16):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) == r and s.can_place(0, ty, int(x) + dx, int(y) + dy) == "" and not main.hud.covers(tile(int(x) + dx + z * 0.5, int(y) + dy + z * 0.5)):
+					return Vector2(int(x) + dx + z * 0.5, int(y) + dy + z * 0.5)
+	return Vector2(-1, -1)
+
+func build(slot: Key, k: String, x: float, y: float) -> bool:
+	var b := units(2)
+	if b.is_empty():
+		return false
+	main.world.cam = Vector2(x, y)
+	await wait(0.1)
+	await key(KEY_PERIOD)                           # the next builder without work
+	if main.sel.size() != 1:
+		await key(KEY_ESCAPE)
+		main._select([b[0]])
+	main.world.cam = Vector2(x, y)
+	await wait(0.1)
+	await key(slot)
+	var p := place_for(k, x, y)
+	if p.x < 0.0:
+		return false
+	await move(tile(p.x, p.y))
+	await wait(0.1)
+	var before: int = main.sim.n_builds
+	await click(tile(p.x, p.y))
+	await until(func() -> bool: return main.sim.n_builds > before, 2.0)
+	return main.sim.n_builds > before
+
+# ---- a whole match, played with mouse and keys ---------------------------------------------------
+func tour() -> void:
+	var u: float = main.menu.u
+	var c: Vector2 = Vector2(get_window().size) * 0.5
+	await shot("1_menu")
+	await key(KEY_DOWN)
+	await key(KEY_ENTER)
+	check(main.menu.page == "settings", "arrow keys and Enter open the settings")
+	await wait(0.1)
+	await shot("2_settings")
+	await key(KEY_ESCAPE)
+	await click(Vector2(c.x, get_window().size.y * 0.42 + 30 * u))
+	check(main.menu.page == "play", "a click opens the match setup")
+	main.menu.opt.army = int(opt("army", "0"))
+	main.menu.opt.foe = int(opt("foe", "0"))
+	main.menu.opt.level = int(opt("level", "0"))
+	main.menu.opt.look = int(opt("look", "1"))
+	main.menu.opt.foe_look = int(opt("foelook", opt("look", "1")))
+	await wait(0.2)
+	await shot("3_setup")
+	main.menu.focus = 99
+	main.menu.focus = 8
+	await key(KEY_ENTER)
+	var tries := 0
+	while not main.playing and tries < 200:
+		tries += 1
+		await wait(0.05)
+	check(main.playing, "Start begins a match")
+	if not main.playing:
+		return
+	var s: Sim = main.sim
+	main.speed = float(opt("speed", "1"))
+	main.hud.tuned[0] = main.speed
+	await wait(0.8)
+	await shot("4_start")
+	var home: Array = s.map.starts[0]
+	var store: Array = s.map.stores[0]
+	for q in s.map.stores:
+		if (q[0] - home[0]) ** 2 + (q[1] - home[1]) ** 2 < (store[0] - home[0]) ** 2 + (store[1] - home[1]) ** 2:
+			store = q
+	check(await build(KEY_Q, "granary", store[0], store[1]), "a builder places a granary with Q and a click")
+	check(await build(KEY_W, "dojo", home[0] + 9, home[1] - 9), "the other one places a dojo with W")
+	await wait(0.2)
+	await shot("5_building")
+	check(await until(func() -> bool: return s.have[0].has("dojo") and s.have[0].has("granary"), 120.0), "both are finished")
+	await click(tile(s.px[building("dojo")], s.py[building("dojo")]))
+	main.world.cam = Vector2(s.px[building("dojo")], s.py[building("dojo")])
+	await wait(0.1)
+	await click(tile(s.px[building("dojo")], s.py[building("dojo")]))
+	check(main.sel == [building("dojo")], "a click chooses the dojo")
+	await click(tile(s.px[building("dojo")] + 7, s.py[building("dojo")] - 4), MOUSE_BUTTON_RIGHT)
+	for k in 4:
+		await key(KEY_Q)
+	await wait(0.3)
+	check(s.queue[building("dojo")].size() >= 3, "Q trains spears (%d in the queue)" % s.queue[building("dojo")].size())
+	await shot("6_training")
+	check(await until(func() -> bool: return units(0).size() >= 3, 90.0), "three squads are there")
+	var p := Vector2.ZERO
+	for i in units(0):
+		p += Vector2(s.px[i], s.py[i]) / units(0).size()
+	main.world.cam = p
+	await wait(0.2)
+	await drag(tile(p.x - 9, p.y - 8), tile(p.x + 9, p.y + 6))
+	check(main.sel.size() >= 3, "a box chooses the squads (%d)" % main.sel.size())
+	await key(KEY_1, true)
+	await key(KEY_ESCAPE)
+	check(main.sel.is_empty(), "Esc drops the choice")
+	await key(KEY_1)
+	check(main.sel.size() >= 3, "Ctrl+1 and 1 call the group")
+	await key(KEY_G)
+	await key(KEY_2)
+	await key(KEY_ESCAPE)
+	await key(KEY_2)
+	check(main.sel.size() >= 3, "G then 2 and 2 call the group")
+	var v: Array = s.map.villages[0]
+	for q in s.map.villages:
+		if (q[0] - home[0]) ** 2 + (q[1] - home[1]) ** 2 < (v[0] - home[0]) ** 2 + (v[1] - home[1]) ** 2:
+			v = q
+	await click(on_map(v[0], v[1]), MOUSE_BUTTON_RIGHT)
+	await wait(0.1)
+	check(s.job[main.sel[0]] == Sim.MOVE, "a right click on the small map sends them")
+	check(await until(func() -> bool: return s.villages[0] >= 1, 120.0), "the village is taken")
+	main.world.cam = Vector2(v[0], v[1])
+	await wait(0.3)
+	await shot("7_village")
+	await key(KEY_F1)
+	await key(KEY_F3)
+	await wait(0.3)
+	await shot("8_tuning")
+	await key(KEY_F1)
+	await key(KEY_ESCAPE)
+	await key(KEY_ESCAPE)
+	check(main.paused and main.menu.page == "pause", "Esc pauses")
+	var was := s.t
+	await wait(0.4)
+	check(s.t == was, "nothing moves while paused")
+	await shot("9_pause")
+	await key(KEY_ESCAPE)
+	check(not main.paused, "Esc goes on")
+	# the rest with help from the test: a large army for both sides, sent by mouse
+	for k in 2:
+		var us: Array = D.ARMIES[s.army[k]].units
+		var q: Array = s.map.villages[2]
+		Lib.army(s, k, {us[0]: 8, us[1]: 6, us[2]: 5, us[3]: 4, us[4]: 3, us[5]: 3, us[6]: 1, us[7]: 2}, q[0] + (-17 if k == 0 else 17), q[1] - 4, 2.0)
+	await key(KEY_F2)
+	check(main.sel.size() > 25, "F2 chooses the whole army (%d)" % main.sel.size())
+	var mid: Array = s.map.villages[2]
+	main.world.cam = Vector2(mid[0], mid[1])
+	await wait(0.2)
+	await key(KEY_A)
+	await click(tile(mid[0] + 12, mid[1]))
+	check(s.pending.size() > 0 or s.job[main.sel[0]] == Sim.AMOVE, "A and a click: attack-move")
+	await wait(3.0)
+	await shot("10_battle")
+	await wait(3.0)
+	await shot("11_battle")
+	s.honour[0] = 5000.0
+	await key(KEY_F2)
+	await key(KEY_Q)
+	await move(tile(mid[0] + 5, mid[1]))
+	await click(tile(mid[0] + 5, mid[1]))
+	await wait(0.25)
+	check(s.zones.size() > 0, "Q and a click: the power of the army")
+	await shot("12_power")
+	for i in 4:
+		main._zoom(0.8, c)
+	await wait(0.3)
+	await shot("13_far")
+	s.hp[s.keep[1]] = 60.0
+	Lib.army(s, 0, {D.ARMIES[s.army[0]].units[3]: 6}, s.px[s.keep[1]] - 3, s.py[s.keep[1]] - 7, 1.6)
+	main.world.cam = Vector2(s.px[s.keep[1]], s.py[s.keep[1]])
+	await key(KEY_F2)
+	await click(tile(s.px[s.keep[1]], s.py[s.keep[1]]), MOUSE_BUTTON_RIGHT)
+	check(await until(func() -> bool: return s.winner == 0, 60.0) or s.winner == 0, "the keep falls")
+	await wait(1.0)
+	check(main.menu.page == "end", "the end screen comes up")
+	await shot("14_end")
+	note("worst step %.1f ms, %d frames a second" % [main.hud.step_worst, Engine.get_frames_per_second()])
+	await key(KEY_ENTER)
+	await wait(2.0)
+	check(main.playing and main.sim != s and main.sim.t > 0, "Play again starts a new match")
+	await key(KEY_ESCAPE)
+	await wait(0.2)
+	main.menu.focus = 4
+	await key(KEY_ENTER)
+	check(main.menu.page == "main", "back to the menu")
+
+# ---- forty squads through a passage of three tiles, in both directions ---------------------------
+func bridge() -> void:
+	main.menu.opt.army = 0
+	main.menu.opt.foe = 1
+	main.menu.opt.level = 0
+	await main.start(3, Map.field(3))
+	var s: Sim = main.sim
+	s.no_win = true
+	main.world.show_all = true
+	main.hud.help = false
+	var ids := [[], []]
+	var kinds := ["ja_spear", "ja_rider", "ja_archer", "ja_wagon", "ja_elite"]
+	for q in 40:
+		var k := q % 2
+		ids[k].append(s.spawn(0, Sim.tid[kinds[(q / 2) % 5]], (58.0 if k == 0 else 102.0) + (q / 2 % 5) * 1.8 - 3.6, 77.0 + (q / 10) * 1.8))
+	s.order(0, [Sim.O_MOVE, ids[0], 10400, 8150, -1, 0])
+	s.order(0, [Sim.O_MOVE, ids[1], 5600, 8150, -1, 0])
+	main.world.cam = Vector2(80, 81)
+	main.world.zoom = 26.0 * main._scale()
+	for sec in [7, 10, 14, 30]:
+		while s.t < sec * 20:
+			await get_tree().process_frame
+		await shot("bridge_%02d" % sec)
+	var there := 0
+	for k in 2:
+		for i in ids[k]:
+			if s.job[i] == Sim.IDLE and (s.px[i] > 90.0) == (k == 0):
+				there += 1
+	check(there == 40, "all 40 squads are on the other side (%d)" % there)
+
+# ---- two computer generals, for looking at -------------------------------------------------------
+func watch() -> void:
+	var o: Dictionary = main.menu.opt
+	o.army = int(opt("army", "0"))
+	o.foe = int(opt("foe", "0"))
+	o.level = int(opt("level", "2"))
+	o.look = int(opt("look", "1"))
+	o.foe_look = int(opt("foelook", opt("look", "1")))
+	await main.start(int(opt("seed", "5")))
+	main.speed = float(opt("speed", "3"))
+	main.hud.watch = true
+	main.world.show_all = true
+	var mine := General.new(main.sim, 0, o.level, int(opt("seed", "5")))
+	main.second = mine
+	var s: Sim = main.sim
+	var next := 0
+	var marks := []
+	for m in opt("at", "60,150,240,330,420,510,600").split(","):
+		marks.append(int(m) * 20)
+	while s.winner < 0 and next < marks.size():
+		if s.t >= marks[next]:
+			var p := Vector2.ZERO
+			var n := 0
+			for i in s.n_units:
+				if s.alive[i] == 1 and s.t - s.lasthurt[i] < 60:
+					p += Vector2(s.px[i], s.py[i])
+					n += 1
+			main.world.cam = p / n if n else Vector2(s.map.starts[next % 2][0], s.map.starts[next % 2][1])
+			main.world.zoom = 22.0 * main._scale()
+			await wait(0.5)
+			await shot("watch_%04d" % (marks[next] / 20))
+			next += 1
+		await get_tree().process_frame
+	note("t %d winner %d %s" % [s.t, s.winner, s.how])
+	await wait(1.0)
+	await shot("watch_end")

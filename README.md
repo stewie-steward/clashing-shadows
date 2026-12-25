@@ -1,0 +1,29 @@
+# Clashing Shadows
+
+Real-time strategy: Samurai against the Celestial Dragon Dynasty, in medieval or future dress.
+
+**Play in the browser:** https://stewie-steward.github.io/clashing-shadows/ (test version, needs a keyboard and a mouse)
+
+Destroy the enemy's keep, or hold three of the five villages for ten minutes in total. Your storehouses run dry, so sooner or later you must leave your walls.
+
+**First minute:** choose a builder, press `Q`, click next to the yellow storehouse. That granary brings your money. The second builder: `W` for a dojo. Click the dojo, `Q W E` trains squads. The list at the top left shows the next steps.
+
+**What beats what:** spears stop riders, riders hunt archers and gunners, archers beat light foot and flyers, gunners break armour and wagons, cannon break buildings.
+
+| | |
+|---|---|
+| Left button | choose, drag a box, twice: all of a kind |
+| Right button | move, attack, gather, set a rally point |
+| `Q W E R / A S D F / Z X C V` | the twelve buttons at the bottom right |
+| `A` + click | attack-move; `S` stop, `D` stand, `F` change stance, `Q` power of the army |
+| `G`, then 1 to 9 | set a group, 1 to 9 calls it, twice jumps there |
+| `Shift` | add to the choice, queue orders, train five |
+| Arrows, screen edge, middle button, wheel | move and zoom the view |
+| `Space` / `.` / `Tab` / `F2` | last alarm / idle builder / next building / whole army |
+
+Start on the strength "Training" to learn the game: there the enemy only builds and defends.
+
+## Build
+Open the folder with Godot 4.8 (standard edition). Rules are in `rules/`, the computer player in `bot/`, everything you see is in `ui/`, tests are in `tests/`.
+
+Made with Godot Engine; licences of the engine and its parts: `THIRD-PARTY.txt`.
