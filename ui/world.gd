@@ -397,6 +397,7 @@ func _figures() -> void:
 	var n := 0
 	var types := Sim.keys.size()
 	var walk: Array[int] = [1, 0, 2, 0]
+	var flag := clampf(30.0 * view.y / 900.0 / zoom, 1.0, 1.9)      # banners stay readable from far away
 	for v in list:
 		var i := int(v & 4095)
 		if n + 8 * 16 > MAX * 16:
@@ -444,7 +445,7 @@ func _figures() -> void:
 			_put(b, n, cell, base + f * 8, p.x + o[0] * face[i] + push, p.y + o[1], face[i], white, 1.0, 0.0, 1.0)
 			n += 16
 		if total > 1:                                # the banner stands above the heads: the sign says what they are
-			_put(b, n, cell, base + 32, p.x - 0.2, p.y - 0.62, 1.0, 0.0, 1.0, 0.0, 1.0)
+			_put(b, n, cell, base + 32, p.x - 0.2 * flag, p.y - 0.62, 1.0, 0.0, 1.0, 0.0, 1.0, flag)
 			n += 16
 	count = n / 16
 	figs.multimesh.buffer = b

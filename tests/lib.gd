@@ -138,3 +138,59 @@ static func play(seed_: int, armies: Array, levels: Array, ops := ["", ""], limi
 			print(line)
 	return {"seed": seed_, "winner": s.winner, "how": s.how, "sec": s.t / 20, "ops": [g[0].name_, g[1].name_], "first": [g[0].first_out / 20, g[1].first_out / 20], "attacks": [g[0].attacks, g[1].attacks],
 		"earned": [int(s.earned[0]), int(s.earned[1])], "hash": s.fingerprint(), "sim": s, "generals": g}
+
+# Squads for the same money on both sides of an open field. Result: what is left of the first minus what is left of the second, -1 to 1.
+static func duel(a: String, b: String, money := 2100.0) -> float:
+	var sum := 0.0
+	for turn in 2:                                # once from each side
+		var s := Sim.new(3 + turn, [0 if (b if turn else a).begins_with("ja") else 1, 0 if (a if turn else b).begins_with("ja") else 1], Map.field(150))
+		s.no_win = true
+		var ids := [[], []]
+		var worth := [0.0, 0.0]
+		for k in 2:
+			var ty: int = Sim.tid[a if k == turn else b]
+			var n := maxi(1, int(money / Sim.t_cost[ty] + 0.5))
+			for q in n:
+				ids[k].append(s.spawn(k, ty, (62.0 if k == 0 else 98.0) + (q / 6) * (-2.0 if k == 0 else 2.0), 80.0 + (q % 6 - minf(5, n - 1) * 0.5) * 2.0))
+			worth[k] = n * Sim.t_cost[ty]
+			for q in 2:                               # home for flyers
+				s.add_building(k, Sim.tid["sky"], 40 if k == 0 else 115, 70 + q * 12, true)
+			s.seen[k].fill(1 << 20)
+			s.order(k, [Sim.O_AMOVE, ids[k], 9600 if k == 0 else 6400, 8000, -1, 0])
+		for t in 2400:
+			s.step()
+			if s.army_value(0) < 1.0 or s.army_value(1) < 1.0:
+				break
+		var l := [s.army_value(0) / worth[0], s.army_value(1) / worth[1]]
+		sum += l[turn] - l[1 - turn]
+	return sum * 0.5
+
+static func duel_table(armies := [0, 1]) -> String:
+	var names: Array = []
+	for k in armies:
+		for u in D.ARMIES[k].units:
+			if not names.has(u):
+				names.append(u)
+	var out := "%-11s" % "row wins +"
+	for n in names:
+		out += "%5s" % (n.substr(0, 1) + n.substr(3, 3))
+	var v := {}
+	for i in names.size():
+		for j in range(i + 1, names.size()):
+			var r := duel(names[i], names[j])
+			v[i * 100 + j] = r
+			v[j * 100 + i] = -r
+	for i in names.size():
+		out += "\n%-11s" % names[i]
+		var wins := 0
+		var losses := 0
+		for j in names.size():
+			if i == j:
+				out += "    ."
+				continue
+			var r: float = v[i * 100 + j]
+			out += "%5d" % int(round(r * 100))
+			wins += int(r > 0.25)
+			losses += int(r < -0.25)
+		out += "   won %d lost %d" % [wins, losses]
+	return out

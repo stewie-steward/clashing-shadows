@@ -1,7 +1,6 @@
 extends RefCounted
 # Names, colours and short texts. A look (0 medieval, 1 future) changes only what is in this file and the drawings, never a rule.
 const TITLE := "Clashing Shadows"
-const CODE := "CSH1"                       # start of every replay code; the number is the version of the rules
 const VERSION := "0.1"
 const LOOKS := ["Medieval", "Future"]
 
@@ -15,10 +14,10 @@ const TEAM_NAMES := ["Azure", "Crimson", "Jade", "Gold", "Violet", "Cherry", "Wh
 
 const ARMY := [
 	{"name": ["Samurai", "Samurai"], "line": "Few and fast: strike first, strike hard, and be gone before the answer comes.",
-		"gift": "First strike: after 8 seconds without fighting, the first blow of a squad counts 1.6 times.",
+		"gift": "First strike: after 8 seconds without fighting, the first blow of a squad counts 1.5 times.",
 		"power": ["Arrow storm", "Plasma rain"], "power_text": "Hurts every enemy squad in a circle for four seconds. Every 4:00."},
 	{"name": ["Dragon Dynasty", "Dragon Dynasty"], "line": "Many and steady: a wall that burns whatever comes near and grows stronger the closer it stands.",
-		"gift": "Closed ranks: a squad with two friends close by takes 15% less damage.",
+		"gift": "Closed ranks: a squad with two friends close by takes 10% less damage.",
 		"power": ["War drums", "Mandate signal"], "power_text": "Heals your squads in a circle by a third and protects them for 12 seconds. Every 4:00."},
 ]
 
@@ -29,7 +28,7 @@ const NAMES := {
 	"ja_builder": ["Carpenter", "Builder frame", "Builds and repairs."],
 	"dy_builder": ["Master builder", "Builder frame", "Builds and repairs."],
 	"ja_spear": ["Ashigaru spearmen", "Pike troopers", "Cheap line of long spears. Stops riders."],
-	"ja_archer": ["Ashigaru archers", "Plasma bows", "Long range. Good against flyers and light foot."],
+	"ja_archer": ["Ashigaru archers", "Plasma bows", "Long range, the answer to flyers. Keep them behind spears."],
 	"ja_gunner": ["Matchlock gunners", "Rail rifles", "Slow, heavy volleys. Break armour and wagons."],
 	"ja_elite": ["Samurai", "Plasma katana samurai", "Fast swordsmen in armour. Their first blow decides."],
 	"ja_rider": ["Mounted samurai", "Steel lancers", "Very fast, double damage in the charge. Hunts gunners and archers."],

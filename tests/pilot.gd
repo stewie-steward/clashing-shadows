@@ -6,6 +6,7 @@ const D = preload("res://rules/data.gd")
 const Map = preload("res://rules/map.gd")
 const General = preload("res://bot/general.gd")
 const Lib = preload("res://tests/lib.gd")
+const Replay = preload("res://rules/replay.gd")
 
 var main: Node
 var what := "tour"
@@ -36,11 +37,19 @@ func _ready() -> void:
 			for line in Lib.bench(int(opt("steps", "2400"))).split("\n"):
 				note(line)
 		"tour": await tour()
+		"replay": replay()
 		"watch": await watch()
+		"strengths": await strengths()
 		"bridge": await bridge()
 	note("END %s" % ("no errors" if failed.is_empty() else "%d failed" % failed.size()))
 	if not main.web:
 		get_tree().quit(0 if failed.is_empty() else 1)
+
+func replay() -> void:                                # the recorded match must end the same on every machine
+	var d := Replay.read(FileAccess.get_file_as_string("res://tests/match.txt"))
+	var h := Replay.run(d) if d.size() else "no recording"
+	note("fingerprint after %d steps: %s" % [int(d.get("steps", 0)), h])
+	check(h == d.get("hash", ""), "the recorded match ends with the recorded fingerprint")
 
 func wait(sec: float) -> void:
 	await get_tree().create_timer(sec).timeout
@@ -165,6 +174,7 @@ func tour() -> void:
 	var u: float = main.menu.u
 	var c: Vector2 = Vector2(get_window().size) * 0.5
 	await shot("1_menu")
+	await key(KEY_DOWN)
 	await key(KEY_DOWN)
 	await key(KEY_ENTER)
 	check(main.menu.page == "settings", "arrow keys and Enter open the settings")
@@ -306,8 +316,36 @@ func tour() -> void:
 	main.menu.focus = 4
 	await key(KEY_ENTER)
 	check(main.menu.page == "main", "back to the menu")
+	await main.start(7, {}, Replay.read(FileAccess.get_file_as_string("res://tests/match.txt")))
+	main.speed = 8.0
+	await until(func() -> bool: return main.sim.t > 1200, 90.0)
+	check(main.sim.have[0].size() > 1 and main.sim.have[1].size() > 1, "a recording can be watched")
+	await shot("15_recording")
+	await key(KEY_ESCAPE)
 
 # ---- forty squads through a passage of three tiles, in both directions ---------------------------
+func strengths() -> void:                             # a whole match on every strength, up to the end screen and back
+	var o: Dictionary = main.menu.opt
+	for k in General.LEVELS.size():
+		o.army = k % 2
+		o.foe = 1 - k % 2
+		o.look = k / 2 % 2
+		o.foe_look = 1 - k / 2 % 2
+		o.level = k
+		await main.start(20 + k)
+		main.most = 40.0
+		main.speed = 400.0
+		main.second = General.new(main.sim, 0, 3 if k == 3 else 2, 20 + k)      # plays for the person
+		var s: Sim = main.sim
+		while s.winner < 0 and s.t < 60 * 60 * 20:
+			await get_tree().process_frame
+		await wait(1.0)
+		check(s.winner >= 0 and main.menu.page == "end", "%s: ended after %d:%02d, %s, %s" % [General.LEVELS[k].name, s.t / 1200, s.t / 20 % 60, s.how, "won" if s.winner == 0 else "lost"])
+		await shot("strength_%d" % k)
+		main.menu.chose.emit("menu")
+		await wait(0.5)
+		check(main.menu.page == "main", "back to the menu")
+
 func bridge() -> void:
 	main.menu.opt.army = 0
 	main.menu.opt.foe = 1

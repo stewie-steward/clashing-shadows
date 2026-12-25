@@ -12,6 +12,8 @@ var opt := {"army": 0, "foe": 1, "level": 1, "look": 1, "foe_look": 1, "color": 
 var result := {}                            # win, how, time, history, me, teams
 var busy := false
 var clock := 0.0
+var note := ""
+var note_at := -99.0
 var armies_ready := 2                       # armies that can be chosen
 var levels := [0, 1, 2, 3]
 
@@ -21,6 +23,10 @@ func open(p: String, from := "") -> void:
 	page = p
 	focus = 0
 	visible = p != ""
+
+func say(s: String) -> void:
+	note = s
+	note_at = clock
 
 func close_() -> void:
 	open("")
@@ -97,12 +103,18 @@ func _main() -> void:
 		open("play")
 		return
 	y += 78 * u
+	if button(Rect2(x, y, w, 50 * u), "WATCH A RECORDING", L.C.line, 19, true):
+		chose.emit("paste")
+		return
+	y += 66 * u
 	if button(Rect2(x, y, w, 50 * u), "SETTINGS", L.C.line, 19, true):
 		open("settings", "main")
 		return
 	y += 66 * u
 	if not web and button(Rect2(x, y, w, 50 * u), "QUIT", L.C.danger, 19, true):
 		chose.emit("quit")
+	if note != "" and clock - note_at < 6.0:
+		text(Vector2(size.x * 0.5, y + 84 * u), note, 16, L.C.koku, 1)
 	text(Vector2(size.x - 14 * u, size.y - 12 * u), "Version " + L.VERSION, 13, L.C.muted, 2)
 
 func _play() -> void:
@@ -201,9 +213,9 @@ func _end() -> void:
 	text(Vector2(size.x * 0.5, y + 92 * u), result.how + "  " + result.time, 18, L.C.text, 1)
 	_chart(Rect2(x, y + 112 * u, w, 410 * u))
 	y += 550 * u
-	var each := w / 3.0
-	for b in [["PLAY AGAIN", "restart", L.C.accent], ["CHANGE MATCH", "setup", L.C.line], ["MENU", "menu", L.C.line]]:
-		if button(Rect2(x, y, each - 10 * u, 52 * u), b[0], b[2], 18, true):
+	var each := w / 4.0
+	for b in [["PLAY AGAIN", "restart", L.C.accent], ["CHANGE MATCH", "setup", L.C.line], ["COPIED" if clock - note_at < 3.0 else "COPY RECORDING", "copy", L.C.line], ["MENU", "menu", L.C.line]]:
+		if button(Rect2(x, y, each - 10 * u, 52 * u), b[0], b[2], 16, true):
 			chose.emit(b[1])
 			return
 		x += each

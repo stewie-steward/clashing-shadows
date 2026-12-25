@@ -46,22 +46,22 @@ const UNITS := {
 	"builder": {"role": "builder", "from": "keep", "cost": 300, "time": 15, "figs": 1, "hp": 260, "speed": 2.8, "arm": "L", "rad": 0.5, "sight": 7, "line": 9},
 
 	"ja_spear":   {"role": "spear", "from": "dojo", "cost": 200, "time": 12, "figs": 5, "hp": 500, "dmg": 40, "cd": 1.0, "range": 1.4, "speed": 2.4, "type": "pike", "arm": "L", "rad": 0.75, "pop": 1, "line": 0},
-	"ja_archer":  {"role": "archer", "from": "dojo", "cost": 250, "time": 14, "figs": 5, "hp": 300, "dmg": 45, "cd": 1.5, "range": 8.0, "speed": 2.5, "type": "arrow", "arm": "L", "rad": 0.75, "pop": 1, "line": 3},
-	"ja_gunner":  {"role": "gunner", "from": "dojo", "cost": 350, "time": 18, "figs": 5, "hp": 380, "dmg": 160, "cd": 3.2, "range": 7.0, "speed": 2.3, "type": "bullet", "arm": "L", "rad": 0.75, "pop": 2, "line": 2},
-	"ja_elite":   {"role": "elite", "own": true, "from": "dojo", "needs": "yard", "cost": 450, "time": 22, "figs": 5, "hp": 900, "dmg": 80, "cd": 0.9, "range": 1.0, "speed": 2.8, "type": "blade", "arm": "H", "rad": 0.75, "pop": 2, "line": 0},
-	"ja_rider":   {"role": "rider", "from": "yard", "cost": 600, "time": 22, "figs": 3, "hp": 950, "dmg": 100, "cd": 1.0, "range": 1.2, "speed": 4.6, "type": "lance", "arm": "M", "rad": 0.95, "pop": 3, "charge": 2.0, "line": 1},
-	"ja_wagon":   {"role": "wagon", "own": true, "from": "yard", "cost": 900, "time": 30, "figs": 1, "hp": 1700, "dmg": 80, "cd": 1.0, "range": 6.0, "speed": 1.9, "type": "shot", "arm": "V", "rad": 1.1, "pop": 4, "line": 1},
-	"ja_cannon":  {"role": "cannon", "from": "yard", "needs": "council", "cost": 1000, "time": 32, "figs": 1, "hp": 500, "dmg": 320, "cd": 5.0, "range": 14.0, "min": 4.0, "speed": 1.5, "type": "shell", "arm": "V", "rad": 1.0, "pop": 4, "splash": 1.6, "delay": 0.7, "line": 4},
+	"ja_archer":  {"role": "archer", "from": "dojo", "cost": 250, "time": 14, "figs": 5, "hp": 300, "dmg": 50, "cd": 1.5, "range": 8.0, "speed": 2.5, "type": "arrow", "arm": "L", "rad": 0.75, "pop": 1, "line": 3},
+	"ja_gunner":  {"role": "gunner", "from": "dojo", "cost": 350, "time": 18, "figs": 5, "hp": 425, "dmg": 160, "cd": 3.2, "range": 7.0, "speed": 2.3, "type": "bullet", "arm": "L", "rad": 0.75, "pop": 2, "line": 2},
+	"ja_elite":   {"role": "elite", "own": true, "from": "dojo", "needs": "yard", "cost": 450, "time": 22, "figs": 5, "hp": 880, "dmg": 79, "cd": 0.9, "range": 1.0, "speed": 2.8, "type": "blade", "arm": "H", "rad": 0.75, "pop": 2, "line": 0},
+	"ja_rider":   {"role": "rider", "from": "yard", "cost": 600, "time": 22, "figs": 3, "hp": 860, "dmg": 100, "cd": 1.0, "range": 1.2, "speed": 4.6, "type": "lance", "arm": "M", "rad": 0.95, "pop": 3, "charge": 2.0, "line": 1},
+	"ja_wagon":   {"role": "wagon", "own": true, "from": "yard", "cost": 900, "time": 30, "figs": 1, "hp": 1950, "dmg": 90, "cd": 1.0, "range": 6.0, "speed": 1.9, "type": "shot", "arm": "V", "rad": 1.1, "pop": 4, "line": 1},
+	"ja_cannon":  {"role": "cannon", "from": "yard", "needs": "council", "cost": 1000, "time": 32, "figs": 1, "hp": 500, "dmg": 345, "cd": 5.0, "range": 14.0, "min": 4.0, "speed": 1.5, "type": "shell", "arm": "V", "rad": 1.0, "pop": 4, "splash": 1.6, "delay": 0.7, "line": 4},
 	"ja_flyer":   {"role": "flyer", "from": "sky", "cost": 900, "time": 28, "figs": 1, "hp": 500, "dmg": 250, "cd": 1.2, "range": 2.0, "speed": 5.5, "type": "bomb", "arm": "A", "rad": 0.9, "pop": 4, "loads": 4, "rearm": 12, "line": 3},
 
-	"dy_spear":   {"role": "spear", "from": "dojo", "cost": 180, "time": 11, "figs": 6, "hp": 520, "dmg": 34, "cd": 1.0, "range": 1.5, "speed": 2.1, "type": "pike", "arm": "L", "rad": 0.8, "pop": 1, "line": 0},
-	"dy_archer":  {"role": "archer", "from": "dojo", "cost": 270, "time": 15, "figs": 5, "hp": 340, "dmg": 82, "cd": 2.6, "range": 7.0, "speed": 2.2, "type": "bolt", "arm": "L", "rad": 0.75, "pop": 1, "line": 3},
-	"dy_gunner":  {"role": "gunner", "own": true, "from": "dojo", "cost": 300, "time": 16, "figs": 5, "hp": 520, "dmg": 70, "cd": 1.2, "range": 3.2, "speed": 2.4, "type": "flame", "arm": "L", "rad": 0.75, "pop": 2, "line": 1},
-	"dy_elite":   {"role": "elite", "own": true, "from": "dojo", "needs": "yard", "cost": 480, "time": 24, "figs": 5, "hp": 1300, "dmg": 62, "cd": 1.1, "range": 1.1, "speed": 2.1, "type": "blade", "arm": "H", "rad": 0.8, "pop": 2, "line": 0},
-	"dy_rider":   {"role": "rider", "from": "yard", "cost": 700, "time": 26, "figs": 3, "hp": 1250, "dmg": 105, "cd": 1.2, "range": 1.3, "speed": 3.8, "type": "lance", "arm": "M", "rad": 1.0, "pop": 3, "charge": 1.5, "line": 1},
-	"dy_wagon":   {"role": "wagon", "own": true, "from": "yard", "cost": 850, "time": 30, "figs": 1, "hp": 900, "dmg": 210, "cd": 5.5, "range": 10.0, "min": 3.0, "speed": 1.8, "type": "rocket", "arm": "V", "rad": 1.1, "pop": 4, "splash": 2.4, "delay": 0.9, "line": 3},
-	"dy_cannon":  {"role": "cannon", "from": "yard", "needs": "council", "cost": 1100, "time": 34, "figs": 1, "hp": 620, "dmg": 430, "cd": 6.5, "range": 15.0, "min": 5.0, "speed": 1.3, "type": "shell", "arm": "V", "rad": 1.05, "pop": 4, "splash": 1.9, "delay": 1.0, "line": 4},
-	"dy_flyer":   {"role": "flyer", "from": "sky", "cost": 850, "time": 27, "figs": 1, "hp": 430, "dmg": 230, "cd": 1.4, "range": 2.0, "speed": 5.8, "type": "fire", "arm": "A", "rad": 0.9, "pop": 4, "loads": 3, "rearm": 11, "splash": 1.9, "line": 3},
+	"dy_spear":   {"role": "spear", "from": "dojo", "cost": 180, "time": 11, "figs": 6, "hp": 584, "dmg": 34, "cd": 1.0, "range": 1.5, "speed": 2.2, "type": "pike", "arm": "L", "rad": 0.8, "pop": 1, "line": 0},
+	"dy_archer":  {"role": "archer", "from": "dojo", "cost": 260, "time": 15, "figs": 5, "hp": 340, "dmg": 103, "cd": 2.6, "range": 7.0, "speed": 2.2, "type": "bolt", "arm": "L", "rad": 0.75, "pop": 1, "line": 3},
+	"dy_gunner":  {"role": "gunner", "own": true, "from": "dojo", "cost": 300, "time": 16, "figs": 5, "hp": 520, "dmg": 76, "cd": 1.2, "range": 3.2, "speed": 2.4, "type": "flame", "arm": "L", "rad": 0.75, "pop": 2, "line": 1},
+	"dy_elite":   {"role": "elite", "own": true, "from": "dojo", "needs": "yard", "cost": 480, "time": 24, "figs": 5, "hp": 1240, "dmg": 72, "cd": 1.1, "range": 1.1, "speed": 2.2, "type": "blade", "arm": "H", "rad": 0.8, "pop": 2, "line": 0},
+	"dy_rider":   {"role": "rider", "from": "yard", "cost": 680, "time": 26, "figs": 3, "hp": 1250, "dmg": 120, "cd": 1.2, "range": 1.3, "speed": 3.8, "type": "lance", "arm": "M", "rad": 1.0, "pop": 3, "charge": 1.5, "line": 1},
+	"dy_wagon":   {"role": "wagon", "own": true, "from": "yard", "cost": 850, "time": 30, "figs": 1, "hp": 900, "dmg": 174, "cd": 4.6, "range": 10.0, "min": 3.0, "speed": 1.8, "type": "rocket", "arm": "V", "rad": 1.1, "pop": 4, "splash": 2.4, "delay": 0.9, "line": 3},
+	"dy_cannon":  {"role": "cannon", "from": "yard", "needs": "council", "cost": 1100, "time": 34, "figs": 1, "hp": 620, "dmg": 385, "cd": 6.5, "range": 15.0, "min": 5.0, "speed": 1.3, "type": "shell", "arm": "V", "rad": 1.05, "pop": 4, "splash": 1.9, "delay": 1.0, "line": 4},
+	"dy_flyer":   {"role": "flyer", "from": "sky", "cost": 850, "time": 27, "figs": 1, "hp": 430, "dmg": 205, "cd": 1.4, "range": 2.0, "speed": 5.8, "type": "fire", "arm": "A", "rad": 0.9, "pop": 4, "loads": 3, "rearm": 11, "splash": 1.9, "line": 3},
 }
 
 # fire: charcoal or fusion power made (+) or needed (-). size: footprint in tiles.
@@ -83,9 +83,9 @@ const BUILD_ORDER := ["granary", "dojo", "kiln", "yard", "sky", "council", "gun"
 # power: a circle. hurt: damage each half second. heal: share of the health at once. guard: damage factor for `secs`.
 const ARMIES := [
 	{"key": "samurai", "units": ["ja_spear", "ja_archer", "ja_gunner", "ja_elite", "ja_rider", "ja_wagon", "ja_cannon", "ja_flyer"],
-		"gift": {"first": 1.6, "after": 8.0},
+		"gift": {"first": 1.5, "after": 8.0},
 		"power": {"radius": 4.5, "secs": 4.0, "hurt": 60.0, "wait": 240.0}},
 	{"key": "dynasty", "units": ["dy_spear", "dy_archer", "dy_gunner", "dy_elite", "dy_rider", "dy_wagon", "dy_cannon", "dy_flyer"],
-		"gift": {"close": 0.85, "near": 2, "reach": 3.5},
+		"gift": {"close": 0.9, "near": 2, "reach": 3.5},
 		"power": {"radius": 6.0, "secs": 12.0, "heal": 0.35, "guard": 0.7, "wait": 240.0}},
 ]

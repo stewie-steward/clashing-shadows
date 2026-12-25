@@ -8,7 +8,7 @@ const S := 160
 
 const LEVELS := [
 	{"name": "Training", "every": 24, "orders": 75, "openings": ["balanced"], "attack": false, "counter": 0.0, "limit": 40, "villages": 0, "fixed": true},
-	{"name": "Easy", "every": 50, "orders": 34, "openings": ["balanced"], "attack": true, "earliest": 7800, "counter": 0.0, "limit": 60, "villages": 1, "slack": 1.35, "porters": 0.7},
+	{"name": "Easy", "every": 50, "orders": 34, "openings": ["balanced"], "attack": true, "earliest": 10800, "counter": 0.0, "limit": 45, "villages": 1, "slack": 1.35, "porters": 0.28},
 	{"name": "Normal", "every": 22, "orders": 80, "openings": ["fast", "balanced", "economy"], "attack": true, "counter": 0.5, "limit": 100, "villages": 2, "slack": 1.12, "porters": 0.9},
 	{"name": "Hard", "every": 8, "orders": 220, "openings": ["fast", "balanced", "economy"], "attack": true, "counter": 1.0, "limit": 100, "villages": 3, "slack": 1.0, "porters": 1.0},
 ]
@@ -16,9 +16,9 @@ const LEVELS := [
 const OPENINGS := {
 	"fast": {"plan": ["dojo", "granary", "builder", "spear", "porter", "spear", "archer", "porter", "spear", "porter", "archer", "porter", "spear", "dojo", "spear", "archer", "spear", "archer", "spear", "archer", "spear", "kiln", "spear", "archer", "yard"],
 		"attack": 2600, "porters": 9, "mix": {"spear": 3, "archer": 3, "gunner": 2, "rider": 2, "elite": 1, "wagon": 1}, "council": 660, "field": 110},
-	"balanced": {"plan": ["granary", "dojo", "builder", "spear", "porter", "porter", "spear", "porter", "archer", "porter", "spear", "kiln", "archer", "yard", "spear", "archer", "gunner", "spear", "rider", "gunner", "granary", "spear", "archer", "gunner", "porter", "rider", "dojo", "gun", "archer", "porter", "spear", "porter", "rider"],
-		"attack": 4200, "porters": 13, "mix": {"spear": 2, "archer": 2, "gunner": 3, "rider": 2, "elite": 2, "wagon": 2, "cannon": 1, "flyer": 1}, "council": 540, "field": 150},
-	"economy": {"plan": ["granary", "dojo", "builder", "spear", "porter", "porter", "spear", "porter", "porter", "granary", "spear", "archer", "porter", "porter", "kiln", "porter", "archer", "porter", "bow", "gun", "spear", "yard", "porter", "archer", "porter", "gunner", "dojo", "porter", "gunner", "rider", "yard"],
+	"balanced": {"plan": ["granary", "dojo", "builder", "spear", "porter", "porter", "spear", "porter", "porter", "archer", "spear", "kiln", "archer", "granary", "porter", "yard", "spear", "porter", "gunner", "archer", "rider", "porter", "gunner", "spear", "dojo", "archer", "gunner", "rider", "porter", "spear", "gun", "porter", "rider"],
+		"attack": 5200, "porters": 18, "mix": {"spear": 2, "archer": 2, "gunner": 3, "rider": 2, "elite": 2, "wagon": 2, "cannon": 1, "flyer": 1}, "council": 540, "field": 150},
+	"economy": {"plan": ["granary", "dojo", "builder", "spear", "porter", "porter", "spear", "porter", "porter", "granary", "spear", "archer", "porter", "kiln", "porter", "gun", "archer", "porter", "spear", "porter", "yard", "porter", "archer", "porter", "gunner", "dojo", "porter", "gunner", "rider", "yard"],
 		"attack": 6000, "porters": 18, "mix": {"spear": 1, "archer": 2, "gunner": 3, "rider": 2, "elite": 3, "wagon": 3, "cannon": 2, "flyer": 2}, "council": 450, "field": 170},
 }
 
@@ -62,7 +62,14 @@ func _init(s: Sim, side: int, level: int, seed_: int, opening := "") -> void:
 	rng = (seed_ * 7919 + side * 104729 + 1) & 0xFFFFFFFF
 	name_ = opening if opening != "" else lv.openings[_rand(lv.openings.size())]
 	op = OPENINGS[name_]
-	plan = op.plan.duplicate()
+	plan = []
+	var most := int(op.porters * lv.get("porters", 1.0))
+	for k in op.plan:                                # a weaker general also has fewer porters from the start
+		if k == "porter":
+			most -= 1
+			if most < 0:
+				continue
+		plan.append(k)
 	mood = 0.9 + _rand(21) * 0.01
 	for k in D.ARMIES[s.army[side]].units:
 		unit_of[D.UNITS[k].role] = Sim.tid[k]
@@ -457,7 +464,7 @@ func _granary_place(ty: int) -> Vector2:
 			best = k
 	if best < 0:
 		return Vector2(-1, -1)
-	var s := Vector2(sim.map.stores[best][0], sim.map.stores[best][1])
+	var s := Vector2(sim.map.stores[best][0] + 0.5, sim.map.stores[best][1] + 0.5)      # the middle of the storehouse
 	var at := Vector2(-1, -1)
 	bd = 1e9
 	var unknown := false
@@ -765,21 +772,9 @@ func _power() -> void:
 func _give_up() -> void:                          # beaten for good: no long won ending
 	if sim.t < 6000:
 		return
-	var mine := sim.army_value(me) + 700.0 * _producers(me, true)
-	var theirs := 0.0
-	for m in mem.values():
-		theirs += m[0]
-	theirs += 700.0 * _producers(foe, false)
-	if mine < 0.25 * theirs and state != "go":
+	if threat > 1500.0 and threat > 4.0 * sim.army_value(me):       # a large army stands in the base and nothing is left against it
 		weak += 20
 	else:
-		weak = maxi(0, weak - 20)
+		weak = maxi(0, weak - 10)
 	if weak >= 900:
 		_order(Sim.O_SURRENDER, [])
-
-func _producers(sd: int, own: bool) -> int:
-	var n := 0
-	for b in range(Sim.UMAX, Sim.UMAX + sim.n_builds):
-		if sim.alive[b] == 1 and sim.side[b] == sd and (own or sim.known[me][b]) and Sim.keys[sim.type[b]] in ["dojo", "yard", "granary", "council"]:
-			n += 1
-	return n

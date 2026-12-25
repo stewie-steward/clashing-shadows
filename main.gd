@@ -9,6 +9,7 @@ const World = preload("res://ui/world.gd")
 const Hud = preload("res://ui/hud.gd")
 const Menu = preload("res://ui/menu.gd")
 const Sound = preload("res://ui/sound.gd")
+const Replay = preload("res://rules/replay.gd")
 const STEP := 0.05
 
 var sim: Sim
@@ -23,6 +24,7 @@ var playing := false                        # a match is loaded
 var paused := false
 var acc := 0.0
 var speed := 1.0
+var most := 6.0                              # steps of the rules for one picture at most
 var clock := 0.0
 var web := false
 var sel: Array = []
@@ -42,6 +44,8 @@ var step_us := PackedInt32Array()
 var layer: CanvasLayer
 var pilot: Node                              # tests drive the game through this
 var idle_turn := 0
+var film := {}                                # a recording that is being watched
+var film_at := 0
 
 func _ready() -> void:
 	web = OS.has_feature("web")
@@ -147,21 +151,42 @@ func _menu(what: String) -> void:
 			world.visible = false
 			hud.visible = false
 			menu.open("main" if what == "menu" else "play")
+		"copy":
+			DisplayServer.clipboard_set(Replay.write(sim, match_seed, {"looks": world.looks, "colors": [menu.opt.color, menu.opt.foe_color]}))
+			menu.say("Copied")
+		"paste":
+			var code: Variant = JavaScriptBridge.eval("prompt('Paste the code of a recording') || ''") if web else DisplayServer.clipboard_get()
+			var d := Replay.read(code if code is String else "")
+			if d.is_empty():
+				menu.say("Copy the code of a recording first (it starts with %s)" % Replay.MARK.trim_suffix(".") if not web else "This is no recording for this version")
+			else:
+				start(int(d.seed), {}, d)
 		"quit":
 			get_tree().quit()
 
-func start(seed_: int, map := {}) -> void:
+func start(seed_: int, map := {}, film_ := {}) -> void:
+	film = film_
+	film_at = 0
 	menu.busy = true
 	menu.queue_redraw()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	var o := menu.opt
+	var o: Dictionary = menu.opt.duplicate()
+	if film.size():
+		o.army = int(film.armies[0])
+		o.foe = int(film.armies[1])
+		var e: Dictionary = film.get("extra", {})
+		if e.has("looks") and e.has("colors"):
+			o.look = clampi(int(e.looks[0]), 0, 1)
+			o.foe_look = clampi(int(e.looks[1]), 0, 1)
+			o.color = clampi(int(e.colors[0]), 0, 7)
+			o.foe_color = clampi(int(e.colors[1]), 0, 7)
 	match_seed = seed_
 	sim = Sim.new(seed_, [o.army, o.foe], Map.valley() if map.is_empty() else map)
 	sim.want_events = true
 	bot = General.new(sim, 1, o.level, seed_)
 	second = null
-	hud.watch = false
+	hud.watch = film.size() > 0
 	var looks := [o.look, o.foe_look]
 	var teams := [L.TEAMS[o.color], L.TEAMS[o.foe_color]]
 	world.visible = true
@@ -172,13 +197,16 @@ func start(seed_: int, map := {}) -> void:
 	acc = 0.0
 	step_us.clear()
 	alarm_at = Vector2(-1, -1)
-	world.show_all = false
+	world.show_all = film.size() > 0
 	world.cam = Vector2(sim.map.starts[me][0], sim.map.starts[me][1]) + Vector2(0, 1)
 	world.zoom = 34.0 * _scale()
 	hud.setup(sim, me, world, looks, teams)
 	hud.groups = groups
-	for k in 4:
-		_tune(k)
+	speed = hud.tuned[0]
+	if film.is_empty():
+		for k in range(1, 4):
+			if hud.tuned[k] != 1.0:
+				_tune(k)
 	hud.visible = true
 	menu.busy = false
 	menu.close_()
@@ -186,7 +214,8 @@ func start(seed_: int, map := {}) -> void:
 	playing = true
 	_cancel()
 	sound.play("start", 0, 0.7)
-	hud.say("Build a %s next to the yellow storehouse." % L.text(o.army, "granary", o.look), L.C.accent)
+	if film.is_empty():
+		hud.say("Build a %s next to the yellow storehouse." % L.text(o.army, "granary", o.look), L.C.accent)
 
 func _scale() -> float:
 	return maxf(0.5, minf(get_window().size.x / 1500.0, get_window().size.y / 900.0))
@@ -205,7 +234,7 @@ func _process(dt: float) -> void:
 	if not playing:
 		return
 	if not paused and sim.winner < 0:
-		acc = minf(acc + dt * speed, STEP * 6.0)
+		acc = minf(acc + dt * speed, STEP * most)
 		while acc >= STEP:
 			acc -= STEP
 			_step()
@@ -227,9 +256,12 @@ func _process(dt: float) -> void:
 
 func _step() -> void:
 	world.before_step()
-	bot.think()
-	if second:
-		second.think()
+	if film.size():
+		film_at = Replay.feed(sim, film, film_at)
+	else:
+		bot.think()
+		if second:
+			second.think()
 	var a := Time.get_ticks_usec()
 	sim.step()
 	step_us.append(Time.get_ticks_usec() - a)
@@ -246,6 +278,9 @@ func _step() -> void:
 	sim.events.clear()
 	if sim.t % 20 == 0:
 		_goals()
+	if film.size() and sim.t >= int(film.steps) and sim.winner < 0:      # a recording can end before the match does
+		sim.winner = me
+		sim.how = "end"
 
 func _event(e: Array) -> void:
 	var seen := true
@@ -291,7 +326,7 @@ func _finish() -> void:
 	world.fog_tex = null
 	var foe: String = L.ARMY[sim.army[1 - me]].name[0]
 	var how: String = {"keep": "The enemy's keep has fallen." if win else "Your keep has fallen.", "villages": "Three villages held for ten minutes." if win else "The enemy held three villages for ten minutes.",
-		"surrender": "The %s general gave up." % foe if win else "You surrendered."}[sim.how]
+		"surrender": "The %s general gave up." % foe if win else "You surrendered.", "end": "The recording ends here."}[sim.how]
 	menu.result = {"win": win, "how": how, "time": L.clock(sim.t), "history": sim.history, "me": me, "teams": world.teams,
 		"earned": [int(sim.earned[0]), int(sim.earned[1])], "lost": [int(sim.lost_value[0]), int(sim.lost_value[1])], "villages": [sim.villages[0], sim.villages[1]], "steps": sim.t}
 	menu.open("end")
@@ -467,7 +502,7 @@ func _named(l: Array) -> Array:
 
 # ---- orders ----------------------------------------------------------------------------------
 func _mine() -> bool:
-	return sel.size() > 0 and sim.side[sel[0]] == me
+	return film.is_empty() and sel.size() > 0 and sim.side[sel[0]] == me
 
 func _order(kind: int, p := Vector2.ZERO, k := -1, queued := false) -> void:
 	sim.order(me, [kind, sel.duplicate(), int(p.x * 100.0), int(p.y * 100.0), k, int(queued)])
