@@ -8,6 +8,7 @@ const Menu = preload("res://menu/menu.gd")
 const Row = preload("res://menu/row.gd")
 const S = preload("res://menu/style.gd")
 
+const Assets := preload("res://ui/assets.gd")
 const ABOUT := ["Builds and defends, never attacks. Good for a first look.", "Slow, one thing at a time, no attack before 6:30.", "Scouts, takes villages, attacks when it feels stronger.", "Quick, answers your army, raids. No extra money on any level."]
 
 var main: Node
@@ -36,7 +37,9 @@ func setup(m: Node, shared: Menu) -> void:
 		"check_code": _check_code,
 		"watch": _watch,
 		"entry_text": _entry_text,
-		"themes": ["CHOSEN ON PLAY"],
+		"themes": Assets.THEMES,
+		"theme": func() -> int: return 1 - int(main.opt.look),        # THEMES starts with the future, a look counts from medieval
+		"set_theme": func(k: int) -> void: main.set_look(1 - k),
 		"empty_board": "NO ENTRY YET. PLAY A MATCH TO ITS END.",
 		"audio": true,
 		"music": false,
@@ -53,13 +56,11 @@ func _play_rows(_m: Menu) -> Callable:
 	for k in L.ARMY.size():
 		armies.append(str(L.ARMY[k].name[0]).to_upper())
 		about.append(L.ARMY[k].line)
-	var looks := L.LOOKS.map(func(x: String) -> String: return x.to_upper())
 	var colours := L.TEAM_NAMES.map(func(x: String) -> String: return x.to_upper())
 	var at := {}
-	for side in [["YOUR", "army", "look", "color"], ["ENEMY", "foe", "foe_look", "foe_color"]]:
+	for side in [["YOUR", "army", "color"], ["ENEMY", "foe", "foe_color"]]:
 		at[side[1]] = _opt_choice(side[0] + " ARMY", side[1], armies, about)
-		at[side[2]] = _opt_choice(side[0] + " LOOK", side[2], looks, "Only the picture changes, never a rule.")
-		at[side[3]] = _opt_choice(side[0] + " COLOUR", side[3], colours, "")
+		at[side[2]] = _opt_choice(side[0] + " COLOUR", side[2], colours, "")
 	var n := menu.items.size()
 	var s := menu.choice("STRENGTH", General.LEVELS.map(func(x: Dictionary) -> String: return str(x.name).to_upper()), o.level, func() -> void:
 		o.level = menu.items[n].index, ABOUT)
@@ -76,7 +77,7 @@ func _opt_choice(text: String, key: String, values: Array, hint: Variant) -> Row
 			var other := "foe_color" if key == "color" else "color"
 			if main.opt[other] == main.opt[key]:
 				main.opt[other] = was
-				var row: Row = menu.items[n + (3 if key == "color" else -3)]
+				var row: Row = menu.items[n + (2 if key == "color" else -2)]
 				row.index = was
 				row.queue_redraw(), hint)
 

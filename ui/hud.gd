@@ -63,10 +63,13 @@ func setup(s: Sim, player: int, w: Node2D, looks_: Array, teams_: Array) -> void
 	rate_from = [0, 0.0]
 	goals = [false, false, false, false, false]
 	step_worst = 0.0
+	paint_map()
+
+func paint_map() -> void:                    # the ground of the small map, in the colours of the theme
 	base_im = Image.create(160, 160, false, Image.FORMAT_RGB8)
 	var col := [Color("55703a"), Color("2a4026"), Color("5e6066"), Color("2a6a94"), Color("9a865c"), Color("7e9440"), Color("b98a55")] if looks[me] == 0 else [Color("2a444a"), Color("162a33"), Color("3b4754"), Color("1c86b4"), Color("4d5a66"), Color("2a7a70"), Color("7c8a96")]
 	for c in 160 * 160:
-		base_im.set_pixel(c % 160, c / 160, col[s.map.ter[c]])
+		base_im.set_pixel(c % 160, c / 160, col[sim.map.ter[c]])
 	map_tex = null
 
 func say(s: String, col: Color = L.C.text) -> void:

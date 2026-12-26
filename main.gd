@@ -178,6 +178,7 @@ func _load_settings() -> void:
 			set_[k] = f.get_value("settings", k, set_[k])
 		for k in opt:
 			opt[k] = f.get_value("match", k, opt[k])
+	opt.foe_look = opt.look                    # one theme for both armies
 	if web:
 		set_.edge = false
 
@@ -196,6 +197,24 @@ func save_settings() -> void:
 	for k in opt:
 		f.set_value("match", k, opt[k])
 	f.save(settings_file)
+
+# the theme (a look for both armies): only the pictures, so a match or recording can change it in the middle
+func set_look(look: int) -> void:
+	opt.look = look
+	opt.foe_look = look
+	save_settings()
+	if sim == null or busy:
+		return
+	busy = true
+	var shown := world.visible
+	var chosen := world.selected.duplicate()
+	world.visible = true
+	await world.prepare(sim, me, [look, look], world.teams)
+	world.selected.merge(chosen)
+	world.visible = shown
+	hud.looks = world.looks
+	hud.paint_map()
+	busy = false
 
 func wipe() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_file))
@@ -275,9 +294,7 @@ func start(seed_: int, map := {}, film_ := {}) -> void:
 		o.army = int(film.armies[0])
 		o.foe = int(film.armies[1])
 		var e: Dictionary = film.get("extra", {})
-		if e.has("looks") and e.has("colors"):
-			o.look = clampi(int(e.looks[0]), 0, 1)
-			o.foe_look = clampi(int(e.looks[1]), 0, 1)
+		if e.has("colors"):
 			o.color = clampi(int(e.colors[0]), 0, 7)
 			o.foe_color = clampi(int(e.colors[1]), 0, 7)
 	match_seed = seed_
@@ -541,8 +558,9 @@ func show_sheet(back: Callable) -> void:
 	await list.prepare()
 	menu.close()
 	sheet = Sheet.new()
-	sheet.entries = list.entries()
 	sheet.themes = Assets.THEMES
+	sheet.theme = 1 - int(opt.look)
+	sheet.entries = list.entries(sheet.theme)
 	var shown: Node2D = sheet
 	sheet.set_theme = func(k: int) -> void: shown.entries = list.entries(k)
 	sheet.ground = list.ground

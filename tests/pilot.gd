@@ -663,6 +663,8 @@ func strengths() -> void:                             # a whole match on every s
 		o.foe_look = 1 - k / 2 % 2
 		o.level = k
 		await main.start(20 + k)
+		await main.set_look(1 - o.look)                    # the theme changes in a running match
+		check(main.world.looks == [o.look, o.look] and main.hud.looks == main.world.looks, "the theme switches both armies")
 		main.most = 40.0
 		main.speed = 400.0
 		main.second = General.new(main.sim, 0, 3 if k == 3 else 2, 20 + k)      # plays for the person

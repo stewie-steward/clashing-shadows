@@ -498,7 +498,11 @@ func _audio_tab() -> void:
 
 func _video_tab() -> void:
 	var themes: Array = _ask("themes", ["FUTURE SAMURAI"])
-	choice("THEME", themes, 0, Callable()).dead = themes.size() < 2
+	var t := items.size()
+	choice("THEME", themes, int(_ask("theme", 0)), func() -> void:
+		if game.has("set_theme"):
+			game["set_theme"].call(items[t].index),
+		"Changes what is shown, never the rules." if themes.size() > 1 else "").dead = themes.size() < 2
 	if not OS.has_feature("web"):
 		_pref_choice("FULL SCREEN", "full", "")
 	_pref_choice("CALM MODE", "calm", "The picture does not shake, fewer sparks, shorter stops.")
