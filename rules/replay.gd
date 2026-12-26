@@ -2,7 +2,7 @@ extends RefCounted
 # A match as text: seed, armies and every order with its step. Played again it gives the same match, on every machine.
 const Sim = preload("res://rules/sim.gd")
 const Map = preload("res://rules/map.gd")
-const MARK := "CSH1."                    # the number goes up when the rules change
+const MARK := preload("res://rules/data.gd").CODE + "."
 
 static func write(s: Sim, seed_: int, extra := {}) -> String:
 	var d := {"seed": seed_, "armies": s.army, "steps": s.t, "hash": s.fingerprint(), "extra": extra, "orders": s.record}

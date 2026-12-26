@@ -598,10 +598,10 @@ func _event(e: Array) -> void:
 			if e[2] == me:
 				fx.append(["coin", clock, 0.9, e[3], e[4]])
 
-func _draw_fx() -> void:
+func _draw_fx(on: CanvasItem = null) -> void:
 	if sim == null:
 		return
-	var c := fx_node
+	var c: CanvasItem = on if on != null else fx_node
 	var keep: Array = []
 	for e in fx:
 		var f: float = (clock - e[1]) / e[2]

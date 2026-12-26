@@ -1,7 +1,7 @@
 extends RefCounted
 # Names, colours and short texts. A look (0 medieval, 1 future) changes only what is in this file and the drawings, never a rule.
 const TITLE := "Clashing Shadows"
-const VERSION := "0.1"
+const VERSION := preload("res://rules/data.gd").VERSION
 const LOOKS := ["Medieval", "Future"]
 
 const C := {

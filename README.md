@@ -2,7 +2,7 @@
 
 Real-time strategy: Samurai against the Celestial Dragon Dynasty, in medieval or future dress.
 
-**Play in the browser:** https://stewie-steward.github.io/clashing-shadows/ (test version, needs a keyboard and a mouse)
+**Play in the browser:** https://stewie-steward.github.io/clashing-shadows/ (test version; keyboard and mouse, or touch)
 
 Destroy the enemy's keep, or hold three of the five villages for ten minutes in total. Your storehouses run dry, so sooner or later you must leave your walls.
 
@@ -22,6 +22,8 @@ Destroy the enemy's keep, or hold three of the five villages for ten minutes in 
 | `Space` / `.` / `Tab` / `F2` | last alarm / idle builder / next building / whole army |
 
 Start on the strength "Training" to learn the game: there the enemy only builds and defends.
+
+The menu has a leaderboard and replay codes; `?demo` shows every picture of the game.
 
 ## Build
 Open the folder with Godot 4.8 (standard edition). Rules are in `rules/`, the computer player in `bot/`, everything you see is in `ui/`, tests are in `tests/`.

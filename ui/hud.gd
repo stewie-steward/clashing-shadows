@@ -22,8 +22,12 @@ var mode := ""                              # what the next click does
 var notices: Array = []                     # [text, time, colour]
 var speed := 1.0
 var paused := false
-var fps_on := false
-var tuning := false
+var times_on := false                      # F3
+var fps_on := false                        # Settings > Video
+var touch := false                         # fingers: compact layout, nothing that needs a mouse or a key
+var quiet := false                         # a menu lies over the battlefield
+var box_to := Vector2.ZERO
+var speed_rect := Rect2()
 var help := true
 var help_until := 90.0
 var help_h := 440.0
@@ -74,19 +78,22 @@ func say(s: String, col: Color = L.C.text) -> void:
 
 func covers(p: Vector2) -> bool:
 	var h := size.y
-	if p.y < 44 * u or map_rect.grow(12 * u).has_point(p):
+	if p.y < (50 if touch else 44) * u or map_rect.grow(12 * u).has_point(p):
 		return true
 	if p.y > h - 178 * u and p.x > size.x - 330 * u:
 		return true
 	if p.y > h - 150 * u and p.x > map_rect.end.x and p.x < size.x - 330 * u and sel.size() > 0:
 		return true
-	if tuning and Rect2(size.x - 380 * u, 54 * u, 372 * u, 330 * u).has_point(p):
+	if watch and speed_rect.has_point(p):
 		return true
-	return help and now < help_until and Rect2(0, 54 * u, 430 * u, help_h + 10 * u).has_point(p)
+	return help and now < help_until and Rect2((help_x() - 12) * u, 54 * u, 430 * u, help_h + 10 * u).has_point(p)
 
 func key_name(k: int) -> String:
 	var c := DisplayServer.keyboard_get_label_from_physical(k as Key) if not web else k
 	return OS.get_keycode_string(c as Key) if c != 0 else OS.get_keycode_string(k as Key)
+
+func help_x() -> float:                       # with fingers it lies right of the buttons at the left
+	return 176.0 if touch else 12.0
 
 func name_of(ty: int, sd := -1) -> String:
 	if sd < 0:
@@ -193,8 +200,8 @@ func _draw() -> void:
 	if sim == null:
 		return
 	begin()
-	if box_from.x >= 0.0 and box_from.distance_to(mouse) > 7.0 * u:
-		var r := Rect2(box_from, Vector2.ZERO).expand(mouse)
+	if box_from.x >= 0.0 and box_from.distance_to(box_to) > 7.0 * u:
+		var r := Rect2(box_from, Vector2.ZERO).expand(box_to)
 		draw_rect(r, Color(L.C.ok, 0.12))
 		draw_rect(r, L.C.ok, false, 1.5 * u)
 	_top()
@@ -205,17 +212,19 @@ func _draw() -> void:
 	_notices()
 	if help and now < help_until and not watch:
 		_help()
-	if tuning:
-		_tuning()
-	if fps_on:
+	if watch:
+		_replay_bar()
+	if times_on or fps_on:
 		text(Vector2(size.x - 14 * u, 64 * u), "%d frames a second   step %.2f ms, worst %.1f ms   figures %d" % [Engine.get_frames_per_second(), step_ms, step_worst, world.count], 15, L.C.ok, 2)
 	if mode != "":
-		text(Vector2(size.x * 0.5, size.y - 196 * u), {"amove": "Attack-move: click the goal", "build": "Click a place for the building", "power": "Click where it should strike", "group": "Now press a number to set the group"}.get(mode, mode) + "   (right click or Esc: cancel)", 17, L.C.accent, 1, true)
+		var say_what: Dictionary = {"amove": "Attack-move: tap the goal", "build": "Tap a place, tap it again to build", "power": "Tap where it should strike"} if touch else {"amove": "Attack-move: click the goal", "build": "Click a place for the building", "power": "Click where it should strike", "group": "Now press a number to set the group"}
+		text(Vector2(size.x * 0.5, size.y - 196 * u), say_what.get(mode, mode) + ("   (X: cancel)" if touch else "   (right click or Esc: cancel)"), 17, L.C.accent, 1, true)
 	finish()
 
 func _top() -> void:
-	draw_rect(Rect2(0, 0, size.x, 42 * u), Color(L.C.bg2, 0.9))
-	draw_line(Vector2(0, 42 * u), Vector2(size.x, 42 * u), Color(L.C.line, 0.5), 1.5 * u)
+	var bar := (48 if touch else 42) * u
+	draw_rect(Rect2(0, 0, size.x, bar), Color(L.C.bg2, 0.9))
+	draw_line(Vector2(0, bar), Vector2(size.x, bar), Color(L.C.line, 0.5), 1.5 * u)
 	if sim.t - int(rate_from[0]) >= 100:
 		var r: float = (sim.earned[me] - rate_from[1]) / (sim.t - int(rate_from[0])) * 1200.0
 		rate = r if rate == 0.0 else lerpf(rate, r, 0.35)
@@ -228,15 +237,16 @@ func _top() -> void:
 		text(Vector2(x + wide(label, 13) + 7 * u, y), value, 19, col, 0, true)
 		hint(Rect2(x, 0, w, 42 * u), hint_)
 	show.call(x, "KOKU", "%d" % int(sim.koku[me]), L.C.koku, "Rice money. Porters bring it from the storehouses, villages pay it by themselves.")
-	x += 130 * u
-	show.call(x, "A MINUTE", "+%d" % int(rate), L.C.koku.lightened(0.3), "What came in during the last seconds, for one minute.")
-	x += 155 * u
+	x += (100 if touch else 130) * u
+	if not touch:
+		show.call(x, "A MINUTE", "+%d" % int(rate), L.C.koku.lightened(0.3), "What came in during the last seconds, for one minute.")
+		x += 155 * u
 	show.call(x, "PLACES", "%d / %d" % [sim.pop[me], D.POP], L.C.danger if sim.pop[me] >= D.POP else L.C.text, "Every squad takes one to four places.")
-	x += 150 * u
+	x += (126 if touch else 150) * u
 	show.call(x, "FIRE", "%+d" % sim.fire[me], L.C.danger if sim.fire[me] < 0 else L.C.fire, "Fire made minus fire needed. Below zero everything trains at half speed and turrets are slower. Build a %s." % L.text(sim.army[me], "kiln", looks[me]))
-	x += 105 * u
+	x += (74 if touch else 105) * u
 	show.call(x, "HONOUR", "%d" % int(sim.honour[me]), L.C.honour, "For everything you destroy, and half for what you lose. From %d on you can use: %s." % [int(D.HONOUR_POINT), L.ARMY[sim.army[me]].power[looks[me]]])
-	x += 140 * u
+	x += (110 if touch else 140) * u
 	# villages and the mandate
 	for v in sim.vil_owner.size():
 		var o := sim.vil_owner[v]
@@ -245,15 +255,16 @@ func _top() -> void:
 	x += 122 * u
 	for k in 2:
 		var f: float = sim.mandate[k] / (D.MANDATE_SEC * 20.0)
-		draw_rect(Rect2(x, (11 + k * 12) * u, 120 * u, 8 * u), Color(1, 1, 1, 0.12))
-		draw_rect(Rect2(x, (11 + k * 12) * u, 120 * u * f, 8 * u), teams[k])
+		draw_rect(Rect2(x, (11 + k * 12) * u, (80 if touch else 120) * u, 8 * u), Color(1, 1, 1, 0.12))
+		draw_rect(Rect2(x, (11 + k * 12) * u, (80 if touch else 120) * u * f, 8 * u), teams[k])
 	hint(Rect2(x, 0, 120 * u, 42 * u), "The mandate: whoever holds three villages for ten minutes in total wins. Left: %s for you, %s for the enemy." % [L.clock(int(D.MANDATE_SEC * 20) - sim.mandate[me]), L.clock(int(D.MANDATE_SEC * 20) - sim.mandate[1 - me])])
-	text(Vector2(size.x - 128 * u, y), L.clock(sim.t) + ("" if speed == 1.0 else "  x" + String.num(speed, 2)), 18, L.C.text, 2, true)
-	if button(Rect2(size.x - 112 * u, 6 * u, 98 * u, 30 * u), "Menu  Esc", L.C.line, 14):
+	text(Vector2(size.x - (124 if touch else 128) * u, y), L.clock(sim.t) + ("" if speed == 1.0 else "  x" + String.num(speed, 2)), 18, L.C.text, 2, true)
+	var mr := Rect2(size.x - 112 * u, 2 * u, 104 * u, 45 * u) if touch else Rect2(size.x - 112 * u, 6 * u, 98 * u, 30 * u)
+	if button(mr, "MENU" if touch else "Menu  Esc", L.C.line, 16 if touch else 14):
 		command.emit("menu", 0)
 
 func _minimap() -> void:
-	var z := 216 * u
+	var z := (150 if touch else 216) * u
 	map_rect = Rect2(12 * u, size.y - z - 12 * u, z, z)
 	box(map_rect.grow(6 * u), L.C.bg2, Color(L.C.line, 0.7), 8.0)
 	if map_tex == null or Engine.get_frames_drawn() % 12 == 0:
@@ -401,7 +412,8 @@ func _grid() -> void:
 			_glyph(a[4], ir.get_center(), 11 * u)
 		if not ok:
 			draw_rect(r.grow(-1.5 * u), Color(L.C.bg2, 0.55))
-		text(r.position + Vector2(5, 14) * u, key_name(GRID[k]), 13, L.C.accent if ok else L.C.muted, 0, true)
+		if not touch:
+			text(r.position + Vector2(5, 14) * u, key_name(GRID[k]), 13, L.C.accent if ok else L.C.muted, 0, true)
 		if a[5] > 0:
 			text(Vector2(r.end.x - 4 * u, r.end.y - 5 * u), str(a[5]), 13, L.C.danger if poor else L.C.koku, 2, true)
 		else:
@@ -416,49 +428,65 @@ func _grid() -> void:
 		if click(r):
 			press_slot(k, Input.is_key_pressed(KEY_SHIFT))
 
-func _glyph(kind: String, p: Vector2, r: float) -> void:
+func _glyph(kind: String, p: Vector2, r: float, on: CanvasItem = null) -> void:
+	if on == null:
+		on = self
 	var c: Color = L.C.text
 	var w := 2.4 * u
 	match kind:
 		"amove":
-			Figures.sign_("elite", p, r * 0.8, self, L.C.danger)
+			Figures.sign_("elite", p, r * 0.8, on, L.C.danger)
 		"stop":
-			draw_rect(Rect2(p - Vector2(r, r) * 0.7, Vector2(r, r) * 1.4), c)
+			on.draw_rect(Rect2(p - Vector2(r, r) * 0.7, Vector2(r, r) * 1.4), c)
 		"hold":
-			draw_colored_polygon(PackedVector2Array([p + Vector2(-r, -r) * 0.8, p + Vector2(r, -r) * 0.8, p + Vector2(r * 0.7, r * 0.3), p + Vector2(0, r), p + Vector2(-r * 0.7, r * 0.3)]), c)
+			on.draw_colored_polygon(PackedVector2Array([p + Vector2(-r, -r) * 0.8, p + Vector2(r, -r) * 0.8, p + Vector2(r * 0.7, r * 0.3), p + Vector2(0, r), p + Vector2(-r * 0.7, r * 0.3)]), c)
 		"stance":
-			draw_arc(p, r * 0.8, 0.5, TAU - 0.5, 20, c, w)
-			draw_circle(p, r * 0.25, c)
+			on.draw_arc(p, r * 0.8, 0.5, TAU - 0.5, 20, c, w)
+			on.draw_circle(p, r * 0.25, c)
 		"x":
-			draw_line(p - Vector2(r, r) * 0.6, p + Vector2(r, r) * 0.6, L.C.danger, w)
-			draw_line(p + Vector2(-r, r) * 0.6, p + Vector2(r, -r) * 0.6, L.C.danger, w)
+			on.draw_line(p - Vector2(r, r) * 0.6, p + Vector2(r, r) * 0.6, L.C.danger, w)
+			on.draw_line(p + Vector2(-r, r) * 0.6, p + Vector2(r, -r) * 0.6, L.C.danger, w)
 		"sell":
-			draw_arc(p, r * 0.8, 0, TAU, 20, L.C.koku, w)
-			draw_line(p + Vector2(0, -r * 0.5), p + Vector2(0, r * 0.5), L.C.koku, w)
+			on.draw_arc(p, r * 0.8, 0, TAU, 20, L.C.koku, w)
+			on.draw_line(p + Vector2(0, -r * 0.5), p + Vector2(0, r * 0.5), L.C.koku, w)
 		"power":
 			for k in 5:
 				var a := -PI / 2 + k * TAU / 5
-				draw_line(p, p + Vector2(cos(a), sin(a)) * r, L.C.honour, w)
+				on.draw_line(p, p + Vector2(cos(a), sin(a)) * r, L.C.honour, w)
 
 func _notices() -> void:
-	var y := size.y - 250 * u
+	var y := 74 * u if touch else size.y - 250 * u
+	var x := size.x * 0.5 if touch else 20 * u
 	for k in range(notices.size() - 1, -1, -1):
 		var a: float = now - notices[k][1]
 		if a > 6.0:
 			continue
 		var c: Color = notices[k][2]
-		text(Vector2(20 * u, y) + Vector2.ONE * 1.5 * u, notices[k][0], 17, Color(0, 0, 0, minf(1.0, 6.0 - a) * 0.8), 0, true)
-		text(Vector2(20 * u, y), notices[k][0], 17, Color(c, minf(1.0, 6.0 - a)), 0, true)
-		y -= 24 * u
+		text(Vector2(x, y) + Vector2.ONE * 1.5 * u, notices[k][0], 17, Color(0, 0, 0, minf(1.0, 6.0 - a) * 0.8), 1 if touch else 0, true)
+		text(Vector2(x, y), notices[k][0], 17, Color(c, minf(1.0, 6.0 - a)), 1 if touch else 0, true)
+		y += (24 if touch else -24) * u
+
+func _replay_bar() -> void:                          # a recording: the tag and how fast it plays
+	speed_rect = Rect2(size.x * 0.5 - 180 * u, size.y - (206 if touch else 60) * u, 360 * u, 46 * u)
+	if not touch:
+		speed_rect.position.x = map_rect.end.x + 24 * u
+	box(speed_rect.grow(4 * u), Color(L.C.bg2, 0.85), Color(L.C.line, 0.6), 7.0)
+	text(speed_rect.position + Vector2(10, 29) * u, "REPLAY", 18, L.C.koku, 0, true)
+	var k := 0
+	for v in [1, 2, 4]:
+		var r := Rect2(speed_rect.position + Vector2(100 + k * 88, 0) * u, Vector2(80, 46) * u)
+		if button(r, "x%d" % v, L.C.line, 17, false, is_equal_approx(speed, v)):
+			command.emit("rspeed", v)
+		k += 1
 
 func _help() -> void:
-	var r := Rect2(12 * u, 56 * u, 412 * u, help_h)
+	var r := Rect2(help_x() * u, 56 * u, 412 * u, help_h)
 	box(r, Color(L.C.bg2, 0.9), Color(L.C.line, 0.6), 10.0)
 	text(r.position + Vector2(16, 28) * u, "FIRST STEPS", 17, L.C.accent, 0, true)
-	text(Vector2(r.end.x - 14 * u, r.position.y + 28 * u), "H hides this", 13, L.C.muted, 2)
+	text(Vector2(r.end.x - 14 * u, r.position.y + 28 * u), "HELP hides this" if touch else "H hides this", 13, L.C.muted, 2)
 	var a: int = sim.army[me]
 	var steps := [
-		"Choose a builder and place a %s next to the yellow storehouse." % L.text(a, "granary", looks[me]),
+		("Tap" if touch else "Choose") + " a builder and place a %s next to the yellow storehouse." % L.text(a, "granary", looks[me]),
 		"Build a %s." % L.text(a, "dojo", looks[me]),
 		"Train squads and more porters (6 for each storehouse).",
 		"Send a squad into a village (white dot on the map).",
@@ -471,7 +499,7 @@ func _help() -> void:
 			draw_circle(Vector2(r.position.x + 24 * u, y + 11 * u), 5 * u, L.C.ok)
 		y += maxf(23 * u, para(Vector2(r.position.x + 42 * u, y), steps[k], 15, L.C.muted if goals[k] else L.C.text, r.size.x - 54 * u) + 4 * u)
 	y += 6 * u
-	for row in [["Left button", "choose, drag a box, twice: all of a kind"], ["Right button", "move, attack, gather, set rally point"], ["Q W E R ...", "the buttons at the bottom right"], ["A + click", "attack-move"], ["Arrows, edge, wheel", "move the view, zoom"],
+	for row in [] if touch else [["Left button", "choose, drag a box, twice: all of a kind"], ["Right button", "move, attack, gather, set rally point"], ["Q W E R ...", "the buttons at the bottom right"], ["A + click", "attack-move"], ["Arrows, edge, wheel", "move the view, zoom"],
 			["%s + 1 to 9" % ("G" if web else "Ctrl"), "set a group, 1 to 9 calls it"], ["Shift", "add to choice, queue orders"], ["Space", "jump to the last alarm"]]:
 		text(Vector2(r.position.x + 16 * u, y + 14 * u), row[0], 13.5, L.C.accent, 0, true)
 		text(Vector2(r.position.x + 164 * u, y + 14 * u), row[1], 13.5, L.C.text)
@@ -486,22 +514,3 @@ func tune_text() -> String:
 	for k in 4:
 		s += "%s %.2f  " % [TUNE[k][1], tuned[k]]
 	return s.strip_edges()
-
-func _tuning() -> void:
-	var r := Rect2(size.x - 376 * u, 58 * u, 364 * u, 322 * u)
-	box(r, Color(L.C.bg2, 0.94), L.C.line, 10.0)
-	text(r.position + Vector2(16, 28) * u, "TUNING", 17, L.C.accent, 0, true)
-	text(Vector2(r.end.x - 14 * u, r.position.y + 28 * u), "F1 closes this", 13, L.C.muted, 2)
-	for k in 4:
-		var v := slider(r.position + Vector2(16, 44 + k * 50) * u, r.size.x - 32 * u, TUNE[k][0], tuned[k], TUNE[k][2], TUNE[k][3], "%.2f" % tuned[k], "tune%d" % k, 0.05, false)
-		if v != tuned[k]:
-			tuned[k] = v
-			command.emit("tune", k)
-	text(r.position + Vector2(16, 268) * u, tune_text(), 13, L.C.text)
-	if button(Rect2(r.position + Vector2(16, 278) * u, Vector2(150, 32) * u), "Copy text", L.C.ok, 15):
-		DisplayServer.clipboard_set(tune_text())
-		say("Copied: " + tune_text(), L.C.ok)
-	if button(Rect2(r.position + Vector2(178, 278) * u, Vector2(150, 32) * u), "All to 1.00", L.C.line, 15):
-		for k in 4:
-			tuned[k] = 1.0
-			command.emit("tune", k)

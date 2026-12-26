@@ -3,6 +3,10 @@ extends RefCounted
 # A unit is a squad: its figures share the health, and damage falls with the figures left.
 # A new army is a new entry in UNITS and ARMIES, no new code.
 
+# The rules version and the mark of its recordings: both go up when the rules change.
+const VERSION := "0.1"
+const CODE := "CSH1"
+
 const HZ := 20
 const START_KOKU := 2700.0
 const START_BUILDERS := 2

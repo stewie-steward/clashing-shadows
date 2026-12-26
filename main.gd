@@ -7,7 +7,14 @@ const Map = preload("res://rules/map.gd")
 const General = preload("res://bot/general.gd")
 const World = preload("res://ui/world.gd")
 const Hud = preload("res://ui/hud.gd")
-const Menu = preload("res://ui/menu.gd")
+const Pages = preload("res://ui/menu.gd")
+const Menu = preload("res://menu/menu.gd")
+const Row = preload("res://menu/row.gd")
+const Style = preload("res://menu/style.gd")
+const Sheet = preload("res://assetsheet/sheet.gd")
+const Assets = preload("res://ui/assets.gd")
+const Touch = preload("res://ui/touch.gd")
+const Lib = preload("res://tests/lib.gd")
 const Sound = preload("res://ui/sound.gd")
 const Replay = preload("res://rules/replay.gd")
 const STEP := 0.05
@@ -17,7 +24,22 @@ var bot: General
 var second: General                          # a general for the own side too, when a match is only watched
 var world: World
 var hud: Hud
-var menu: Menu
+var menu: Menu                               # the shared menu of the family (menu/)
+var pages := Pages.new()                    # what this game puts into it
+var touch: Touch
+var opt := {"army": 0, "foe": 1, "level": 1, "look": 1, "foe_look": 1, "color": 0, "foe_color": 1}
+var set_ := {"edge": true}
+var result := {}                            # the last finished match, for the end screen
+var held := false                           # a match waits behind the main menu
+var busy := false                           # a match is being loaded
+var demo := ""                              # "1": the asset sheet, "scene": one frozen moment
+var keep := true                            # tests and demo pages save nothing
+var lock := 0.0                             # nobody skips the end screen with the last click
+var pixel := 1.0                            # screen pixels of one CSS pixel
+var settings_file := "user://settings.cfg"
+var menu_layer: CanvasLayer                 # the menu is drawn on 1920 x 1080 and scaled into the window
+var bars: Control                           # what the menu leaves free left and right of it
+var sheet: Node2D
 var sound: Sound
 var me := 0
 var playing := false                        # a match is loaded
@@ -49,43 +71,94 @@ var film_at := 0
 
 func _ready() -> void:
 	web = OS.has_feature("web")
-	RenderingServer.set_default_clear_color(L.C.bg2)
-	world = World.new()
-	add_child(world)
-	layer = CanvasLayer.new()
-	add_child(layer)
-	hud = Hud.new()
-	menu = Menu.new()
-	for c in [hud, menu]:
-		c.set_anchors_preset(Control.PRESET_FULL_RECT)
-		c.web = web
-		layer.add_child(c)
-	hud.command.connect(_command)
-	hud.look_at.connect(_look_at)
-	menu.chose.connect(_menu)
-	sound = Sound.new()
-	add_child(sound)
-	for c in [hud, menu]:
-		c.on_click = func() -> void: sound.play("click", 0, 0.5)
-	world.visible = false
-	hud.visible = false
 	if web:
-		menu.set_.edge = false
-	_load_settings()
-	menu.open("main")
+		var dpr: Variant = JavaScriptBridge.eval("window.devicePixelRatio||1")
+		pixel = maxf(1.0, float(dpr)) if dpr != null else 1.0
 	var args := OS.get_cmdline_user_args()
 	if web:
 		var q: Variant = JavaScriptBridge.eval("location.search")
 		if q is String:
 			for a in q.trim_prefix("?").split("&", false):
 				args.append("--" + a)
+	var want_pilot := ""
+	var theme := ""
+	var forced := false
 	for a in args:
 		if a.begins_with("--pilot"):
-			pilot = load("res://tests/pilot.gd").new()
-			pilot.main = self
-			pilot.what = a.get_slice("=", 1) if "=" in a else "tour"
-			pilot.args = args
-			add_child(pilot)
+			want_pilot = a.get_slice("=", 1) if "=" in a else "tour"
+		elif a == "--demo" or a.begins_with("--demo="):
+			demo = a.get_slice("=", 1) if "=" in a else "1"
+		elif a.begins_with("--theme="):
+			theme = a.get_slice("=", 1)
+		elif a == "--touch":
+			forced = true
+		elif a == "--touchlog":                  # the browser test reads what is on the screen
+			var teller: Node = load("res://tests/teller.gd").new()
+			teller.main = self
+			add_child(teller)
+	keep = want_pilot == "" and demo == ""
+	RenderingServer.set_default_clear_color(L.C.bg2)
+	world = World.new()
+	add_child(world)
+	layer = CanvasLayer.new()
+	add_child(layer)
+	hud = Hud.new()
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.web = web
+	layer.add_child(hud)
+	touch = Touch.new()
+	touch.set_anchors_preset(Control.PRESET_FULL_RECT)
+	touch.main = self
+	touch.forced = forced
+	touch.enabled = forced
+	layer.add_child(touch)
+	hud.command.connect(_command)
+	hud.look_at.connect(_look_at)
+	sound = Sound.new()
+	add_child(sound)
+	hud.on_click = func() -> void: sound.play("click", 0, 0.5)
+	var under := CanvasLayer.new()
+	under.layer = 2
+	add_child(under)
+	bars = Control.new()
+	bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bars.draw.connect(_draw_bars)
+	under.add_child(bars)
+	menu_layer = CanvasLayer.new()
+	menu_layer.layer = 3
+	add_child(menu_layer)
+	menu = Menu.new()
+	pages.setup(self, menu)
+	menu.sound = func(n: String) -> void: sound.play("click", 0, 0.35 if n == "move" else 0.6)
+	menu.touch_mode = func() -> bool: return touch.enabled or (web and DisplayServer.is_touchscreen_available())
+	menu.prefs.keep = keep
+	menu.board.keep = keep
+	if keep:
+		menu.prefs.load_all()
+	else:
+		menu.board.file = "user://test-board.json"
+	menu.prefs_changed.connect(_apply_settings)
+	menu_layer.add_child(menu)
+	if not keep:
+		menu.board.list.clear()
+	world.visible = false
+	hud.visible = false
+	_load_settings()
+	_layout()
+	menu.apply_prefs()
+	DisplayServer.window_set_title(L.TITLE)
+	if demo == "scene":
+		_demo_scene(theme)
+	elif demo != "":
+		show_sheet(Callable())
+	else:
+		menu.show_main()
+	if want_pilot != "":
+		pilot = load("res://tests/pilot.gd").new()
+		pilot.main = self
+		pilot.what = want_pilot
+		pilot.args = args
+		add_child(pilot)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_MOUSE_EXIT:
@@ -100,78 +173,104 @@ func _notification(what: int) -> void:
 # ---- settings --------------------------------------------------------------------------------
 func _load_settings() -> void:
 	var f := ConfigFile.new()
-	if f.load("user://settings.cfg") == OK:
-		for k in menu.set_:
-			menu.set_[k] = f.get_value("settings", k, menu.set_[k])
-		for k in menu.opt:
-			menu.opt[k] = f.get_value("match", k, menu.opt[k])
+	if keep and f.load(settings_file) == OK:
+		for k in set_:
+			set_[k] = f.get_value("settings", k, set_[k])
+		for k in opt:
+			opt[k] = f.get_value("match", k, opt[k])
 	if web:
-		menu.set_.full = false
-	_apply_settings()
+		set_.edge = false
 
 func _apply_settings() -> void:
-	sound.volume = menu.set_.volume
-	world.calm = menu.set_.calm
-	if DisplayServer.get_name() != "headless":
-		var full := DisplayServer.window_get_mode() in [DisplayServer.WINDOW_MODE_FULLSCREEN, DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN]
-		if full != menu.set_.full:
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if menu.set_.full else DisplayServer.WINDOW_MODE_WINDOWED)
+	sound.volume = 0.0 if demo == "scene" else menu.prefs.volume("sfx")
+	world.calm = menu.prefs.video.calm or demo == "scene"
+	hud.fps_on = menu.prefs.video.fps
+	menu.get("_fps").visible = false            # the battlefield shows its own line, at a place that fits every window
 
-func _save_settings() -> void:
-	if pilot:
+func save_settings() -> void:
+	if not keep:
 		return
 	var f := ConfigFile.new()
-	for k in menu.set_:
-		f.set_value("settings", k, menu.set_[k])
-	for k in menu.opt:
-		f.set_value("match", k, menu.opt[k])
-	f.save("user://settings.cfg")
+	for k in set_:
+		f.set_value("settings", k, set_[k])
+	for k in opt:
+		f.set_value("match", k, opt[k])
+	f.save(settings_file)
+
+func wipe() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_file))
+	set_.edge = not web
+	opt = {"army": 0, "foe": 1, "level": 1, "look": 1, "foe_look": 1, "color": 0, "foe_color": 1}
 
 # ---- menu and match --------------------------------------------------------------------------
-func _menu(what: String) -> void:
-	match what:
-		"start":
-			_save_settings()
-			start(int(Time.get_unix_time_from_system()) & 0xFFFFFF)
-		"restart":
-			start(int(Time.get_unix_time_from_system()) & 0xFFFFFF)
-		"continue":
-			paused = false
-			menu.close_()
-		"settings":
-			_apply_settings()
-			_save_settings()
-		"surrender":
-			paused = false
-			menu.close_()
-			sim.order(me, [Sim.O_SURRENDER, [], 0, 0, -1, 0])
-		"menu", "setup":
-			playing = false
-			paused = false
-			world.visible = false
-			hud.visible = false
-			menu.open("main" if what == "menu" else "play")
-		"copy":
-			DisplayServer.clipboard_set(Replay.write(sim, match_seed, {"looks": world.looks, "colors": [menu.opt.color, menu.opt.foe_color]}))
-			menu.say("Copied")
-		"paste":
-			var code: Variant = JavaScriptBridge.eval("prompt('Paste the code of a recording') || ''") if web else DisplayServer.clipboard_get()
-			var d := Replay.read(code if code is String else "")
-			if d.is_empty():
-				menu.say("Copy the code of a recording first (it starts with %s)" % Replay.MARK.trim_suffix(".") if not web else "This is no recording for this version")
-			else:
-				start(int(d.seed), {}, d)
-		"quit":
-			get_tree().quit()
+# ---- menu and match --------------------------------------------------------------------------
+func new_match() -> void:
+	save_settings()
+	start(int(Time.get_unix_time_from_system()) & 0xFFFFFF)
+
+func restart() -> void:
+	if film.size():
+		watch(film)
+	else:
+		new_match()
+
+func watch(d: Dictionary) -> void:
+	start(int(d.seed), {}, d)
+
+# asks before a match on hold is thrown away
+func ask_drop(then: Callable) -> void:
+	if held or (playing and sim.winner < 0 and film.is_empty()):
+		menu.confirm("LEAVE THE OLD MATCH?", "The running match is lost.", func() -> void:
+			held = false
+			then.call(), menu.show_main if held else menu.show_pause)
+	else:
+		then.call()
+
+func resume() -> void:
+	menu.close()
+	paused = false
+
+# the main menu keeps a running match: CONTINUE leads back to it
+func to_main() -> void:
+	if playing and sim.winner < 0 and film.is_empty():
+		held = true
+		paused = true
+		menu.show_main(1)
+	else:
+		_leave()
+		menu.show_main()
+
+func resume_held() -> void:
+	held = false
+	menu.show_pause()
+
+func _leave() -> void:
+	held = false
+	playing = false
+	paused = false
+	world.visible = false
+	hud.visible = false
+	film = {}
+
+func surrender() -> void:
+	resume()
+	sim.order(me, [Sim.O_SURRENDER, [], 0, 0, -1, 0])
+
+func settings_back() -> Callable:
+	return menu.show_pause if playing and not held else menu.show_main.bind(3)
 
 func start(seed_: int, map := {}, film_ := {}) -> void:
+	if busy:
+		return
+	busy = true
+	held = false
+	playing = false
 	film = film_
 	film_at = 0
-	menu.busy = true
-	menu.queue_redraw()
+	menu.open("loading", "LOADING ...", Callable())
 	await get_tree().process_frame
 	await get_tree().process_frame
-	var o: Dictionary = menu.opt.duplicate()
+	var o: Dictionary = opt.duplicate()
 	if film.size():
 		o.army = int(film.armies[0])
 		o.foe = int(film.armies[1])
@@ -199,7 +298,7 @@ func start(seed_: int, map := {}, film_ := {}) -> void:
 	alarm_at = Vector2(-1, -1)
 	world.show_all = film.size() > 0
 	world.cam = Vector2(sim.map.starts[me][0], sim.map.starts[me][1]) + Vector2(0, 1)
-	world.zoom = 34.0 * _scale()
+	world.zoom = (26.0 if touch.enabled else 34.0) * unit()
 	hud.setup(sim, me, world, looks, teams)
 	hud.groups = groups
 	speed = hud.tuned[0]
@@ -208,10 +307,12 @@ func start(seed_: int, map := {}, film_ := {}) -> void:
 			if hud.tuned[k] != 1.0:
 				_tune(k)
 	hud.visible = true
-	menu.busy = false
-	menu.close_()
+	busy = false
+	menu.close()
 	paused = false
 	playing = true
+	hud.help = not touch.enabled
+	touch.reset()
 	_cancel()
 	sound.play("start", 0, 0.7)
 	if film.is_empty():
@@ -220,17 +321,49 @@ func start(seed_: int, map := {}, film_ := {}) -> void:
 func _scale() -> float:
 	return maxf(0.5, minf(get_window().size.x / 1500.0, get_window().size.y / 900.0))
 
+# the size of one design pixel of the battlefield's buttons; for fingers a button stays 44 pixels of the page
+func unit() -> float:
+	if touch.enabled:
+		return pixel * clampf(get_window().size.y / pixel / 425.0, 0.92, 1.7)
+	return _scale()
+
+func _layout() -> void:
+	var full := Vector2(get_window().size)
+	var k := minf(full.x / 1920.0, full.y / 1080.0)
+	menu_layer.transform = Transform2D(0.0, Vector2(k, k), 0.0, ((full - Vector2(1920, 1080) * k) * 0.5).floor())
+	bars.size = full
+
+func _draw_bars() -> void:
+	if menu.page == "" and sheet == null:
+		return
+	var at := menu_layer.transform.origin
+	var full := bars.size
+	var c := Color(Style.BG2, 0.78) if playing and sheet == null else Style.BG2
+	if at.x > 0.0:
+		bars.draw_rect(Rect2(0, 0, at.x, full.y), c)
+		bars.draw_rect(Rect2(full.x - at.x, 0, at.x, full.y), c)
+	if at.y > 0.0:
+		bars.draw_rect(Rect2(0, 0, full.x, at.y), c)
+		bars.draw_rect(Rect2(0, full.y - at.y, full.x, at.y), c)
+
 func _process(dt: float) -> void:
 	clock += dt
+	lock = maxf(0.0, lock - dt)
 	var full := Vector2(get_window().size)
 	world.view = full
-	for c in [hud, menu]:
+	_layout()
+	bars.queue_redraw()
+	for c in [hud, touch]:
 		c.size = full
-		c.u = _scale() * menu.set_.ui
-		c.mouse = mouse
+		c.u = unit() * (1.0 if touch.enabled else menu.prefs.text_scale())
+	hud.touch = touch.enabled
+	hud.mouse = touch.pointer if touch.enabled and (touch.pointer.x >= 0.0 or not touch.forced) else mouse
 	hud.now = clock
-	if menu.page != "":
-		menu.queue_redraw()
+	hud.quiet = menu.page != ""
+	touch.visible = playing and menu.page == "" and touch.enabled
+	if touch.visible:
+		touch.tick(dt)
+		touch.queue_redraw()
 	if not playing:
 		return
 	if not paused and sim.winner < 0:
@@ -247,11 +380,12 @@ func _process(dt: float) -> void:
 	world.frame(clampf(acc / STEP, 0.0, 1.0), dt if not paused else 0.0)
 	if shake > 0.0:
 		shake = maxf(0.0, shake - dt * 2.0)
-		if not menu.set_.calm:
+		if not world.calm:
 			world.position += Vector2(sin(clock * 71.0), cos(clock * 83.0)) * shake * 7.0
 	hud.sel = sel
 	hud.speed = speed
 	hud.box_from = drag_from
+	hud.box_to = touch.pointer if touch.enabled else mouse
 	hud.queue_redraw()
 
 func _step() -> void:
@@ -320,16 +454,126 @@ func _goals() -> void:
 
 func _finish() -> void:
 	var win := sim.winner == me
+	var watched := film.size() > 0
 	sound.play("win" if win else "lose", 0, 1.0)
 	_cancel()
+	touch.reset()
 	world.show_all = true
 	world.fog_tex = null
 	var foe: String = L.ARMY[sim.army[1 - me]].name[0]
 	var how: String = {"keep": "The enemy's keep has fallen." if win else "Your keep has fallen.", "villages": "Three villages held for ten minutes." if win else "The enemy held three villages for ten minutes.",
 		"surrender": "The %s general gave up." % foe if win else "You surrendered.", "end": "The recording ends here."}[sim.how]
-	menu.result = {"win": win, "how": how, "time": L.clock(sim.t), "history": sim.history, "me": me, "teams": world.teams,
-		"earned": [int(sim.earned[0]), int(sim.earned[1])], "lost": [int(sim.lost_value[0]), int(sim.lost_value[1])], "villages": [sim.villages[0], sim.villages[1]], "steps": sim.t}
-	menu.open("end")
+	var title := "VICTORY" if win else "DEFEAT"
+	if sim.how == "end":
+		title = "RECORDING"
+	result = {"win": win, "title": title, "how": how, "time": L.clock(sim.t), "history": sim.history, "me": me, "teams": world.teams.duplicate(),
+		"earned": [int(sim.earned[0]), int(sim.earned[1])], "lost": [int(sim.lost_value[0]), int(sim.lost_value[1])], "villages": [sim.villages[0], sim.villages[1]]}
+	var code := "" if watched else Replay.write(sim, match_seed, {"looks": world.looks, "colors": [opt.color, opt.foe_color]})
+	if not watched:
+		_write_score(win, code)
+	show_end(code)
+
+# one line in the leaderboard for a match played to its end
+func _write_score(win: bool, code: String) -> void:
+	var tuned := false
+	for v in hud.tuned:
+		tuned = tuned or v != 1.0
+	var seconds := sim.t / 20
+	var base := 1000 + maxi(0, 1800 - seconds) if win else mini(500, int(sim.lost_value[1 - me] / 20.0))
+	menu.board.add({"name": Menu.Board.player_name(), "score": base * [1, 2, 3, 5][clampi(int(opt.level), 0, 3)], "t": seconds,
+		"diff": str(General.LEVELS[opt.level].name).to_lower(), "won": win, "army": L.ARMY[sim.army[me]].name[0], "tuned": tuned, "code": code, "v": L.VERSION})
+
+func show_end(code: String) -> void:
+	menu.open("end", "", func() -> void:
+		_leave()
+		menu.show_main(), {"dim": true, "area": Rect2(145, 804, 1630, 270), "cols": 2, "width": 800.0, "tip_at": Vector2(960, 1070), "tip_align": 1})
+	menu.add(Row.BUTTON, "PLAY AGAIN" if film.is_empty() else "WATCH AGAIN", func() -> void:
+		if lock <= 0.0:
+			restart(), "", Style.OK)
+	menu.add(Row.BUTTON, "CHANGE MATCH", func() -> void:
+		if lock <= 0.0:
+			_leave()
+			menu.show_play())
+	var copy := menu.add(Row.BUTTON, "COPY RECORDING", func() -> void:
+		DisplayServer.clipboard_set(code)
+		menu.say("COPIED"))
+	copy.dead = code == ""
+	menu.add(Row.BUTTON, "MAIN MENU", func() -> void:
+		if lock <= 0.0:
+			_leave()
+			menu.show_main())
+	lock = 0.8
+	menu.ready_page(0)
+
+# ---- tuning, times, asset sheet, demo scene --------------------------------------------------
+func show_tuning(back: Callable) -> void:
+	var cols := 2 if menu.big() else 1
+	menu.open("tuning", "TUNING", back, {"dim": playing, "area": Rect2(145 if cols == 2 else 560, 236, 1630 if cols == 2 else 800, 820), "cols": cols, "width": 800.0, "title_at": Vector2(960, 150), "tip_at": Vector2(960, 205), "tip_align": 1})
+	for k in 4:
+		var t: Array = Hud.TUNE[k]
+		var n := menu.items.size()
+		var i := menu.slider(str(t[0]).to_upper(), t[2], t[3], 0.05, hud.tuned[k], func() -> void:
+			hud.tuned[k] = menu.items[n].value
+			if playing and film.is_empty():
+				_tune(k))
+		i.percent = false
+		i.digits = 2
+	menu.add(Row.BUTTON, "COPY THE VALUES AS TEXT", func() -> void:
+		DisplayServer.clipboard_set(hud.tune_text())
+		menu.say("COPIED"))
+	menu.add(Row.BUTTON, "ALL TO 1.00", func() -> void:
+		for k in 4:
+			hud.tuned[k] = 1.0
+			if playing and film.is_empty():
+				_tune(k)
+		show_tuning(back))
+	menu.add(Row.BUTTON, "DONE", back, "", Style.OK)
+	menu.ready_page(0)
+
+func toggle_times() -> void:
+	hud.times_on = not hud.times_on
+	hud.step_worst = 0.0
+
+func show_sheet(back: Callable) -> void:
+	menu.open("loading", "LOADING ...", Callable())
+	var list := Assets.new()
+	add_child(list)
+	await list.prepare()
+	menu.close()
+	sheet = Sheet.new()
+	sheet.entries = list.entries()
+	sheet.themes = Assets.THEMES
+	var shown: Node2D = sheet
+	sheet.set_theme = func(k: int) -> void: shown.entries = list.entries(k)
+	sheet.ground = list.ground
+	sheet.tree_exited.connect(list.queue_free)
+	if back.is_valid():
+		sheet.closed = func() -> void:
+			sheet.queue_free()
+			sheet = null
+			back.call()
+	menu_layer.add_child(sheet)
+
+# one composed moment from the real game, the same on every load and in every theme: fixed seed, then frozen
+func _demo_scene(theme: String) -> void:
+	var look := 0 if theme == "medieval" or theme == "retro" else 1
+	opt = {"army": 0, "foe": 1, "level": 2, "look": look, "foe_look": look, "color": 0, "foe_color": 1}
+	await start(7)
+	playing = false
+	sim.no_win = true
+	var mid := Vector2(sim.map.villages[0][0], sim.map.villages[0][1])
+	for k in 2:
+		var u: Array = D.ARMIES[sim.army[k]].units
+		var ids := Lib.army(sim, k, {u[0]: 6, u[1]: 4, u[2]: 3, u[3]: 3, u[4]: 3, u[5]: 2, u[6]: 1, u[7]: 1}, mid.x + (-12.0 if k == 0 else 12.0), mid.y - 3.0, 1.9)
+		sim.order(k, [Sim.O_AMOVE, ids, int((mid.x + (4.0 if k == 0 else -4.0)) * 100.0), int(mid.y * 100.0), -1, 0])
+	world.show_all = true
+	world.cam = mid
+	world.zoom = 42.0 * _scale()
+	for n in 110:
+		_step()
+		world.frame(1.0, STEP)
+	hud.visible = false
+	touch.visible = false
 
 # ---- camera ----------------------------------------------------------------------------------
 func _camera(dt: float) -> void:
@@ -342,7 +586,7 @@ func _camera(dt: float) -> void:
 		v.y -= 1
 	if Input.is_physical_key_pressed(KEY_DOWN):
 		v.y += 1
-	if menu.set_.edge and inside and not pilot and get_window().has_focus() and drag_from.x < 0 and mouse.x >= 0:
+	if set_.edge and not touch.enabled and inside and not pilot and get_window().has_focus() and drag_from.x < 0 and mouse.x >= 0:
 		if mouse.x < 5:
 			v.x -= 1
 		elif mouse.x > world.view.x - 6:
@@ -352,14 +596,14 @@ func _camera(dt: float) -> void:
 		elif mouse.y > world.view.y - 6:
 			v.y += 1
 	if v != Vector2.ZERO:
-		_look_at(world.cam + v.normalized() * dt * 950.0 * _scale() / world.zoom)
+		_look_at(world.cam + v.normalized() * dt * 950.0 * unit() / world.zoom)
 
 func _look_at(p: Vector2) -> void:
 	world.cam = p.clamp(Vector2(4, 4), Vector2(156, 158))
 
 func _zoom(f: float, at: Vector2) -> void:
 	var before := world.to_tile(at)
-	world.zoom = clampf(world.zoom * f, 13.0 * _scale(), 64.0 * _scale())
+	world.zoom = clampf(world.zoom * f, 13.0 * unit(), 64.0 * unit())
 	_look_at(world.cam + before - world.to_tile(at))
 
 # ---- choosing --------------------------------------------------------------------------------
@@ -379,7 +623,7 @@ func _select(l: Array) -> void:
 		gens[i] = sim.gen[i]
 		world.selected[i] = 1
 
-func pick(p: Vector2) -> int:                 # what is under the pointer
+func pick(p: Vector2, wide := 0.0) -> int:    # what is under the pointer, wide: more room for a finger
 	var best := -1
 	var bd := 1e9
 	for i in sim.n_units:
@@ -388,7 +632,7 @@ func pick(p: Vector2) -> int:                 # what is under the pointer
 		var q := world.at(i)
 		q.y -= 2.0 if Sim.t_role[sim.type[i]] == 3 else 0.45
 		var d := q.distance_to(p)
-		if d < Sim.t_rad[sim.type[i]] + 0.35 and d < bd:
+		if d < Sim.t_rad[sim.type[i]] + 0.35 + wide and d < bd:
 			bd = d
 			best = i
 	if best >= 0:
@@ -404,7 +648,14 @@ func _hover() -> void:
 	world.hover = -1
 	world.ghost = {}
 	world.aim = {}
-	if mouse.x < 0 or menu.page != "":
+	if menu.page != "":
+		return
+	if touch.enabled:                             # a finger does not hover: only the building that waits for its place
+		if hud.mode == "build" and touch.ghost.x >= 0.0:
+			var at := _ghost_cell(touch.ghost)
+			world.ghost = {"type": build_type, "x": at.x, "y": at.y, "ok": sim.can_place(me, build_type, at.x, at.y) == ""}
+		return
+	if mouse.x < 0:
 		return
 	var p := world.to_tile(mouse)
 	if hud.mode == "build" and not hud.covers(mouse):
@@ -440,8 +691,8 @@ func _box(a: Vector2, b: Vector2, add: bool) -> void:
 	if l.size() or not add:
 		_select(l)
 
-func _click(p: Vector2, add: bool, all: bool) -> void:
-	var i := pick(world.to_tile(p))
+func _click(p: Vector2, add: bool, all: bool, wide := 0.0) -> void:
+	var i := pick(world.to_tile(p), wide)
 	var twice: bool = clock - last_click[0] < 0.35 and last_click[1] == i
 	last_click = [clock, i]
 	if i < 0:
@@ -500,6 +751,65 @@ func _named(l: Array) -> Array:
 			r.append([i, sim.gen[i]])
 	return r
 
+# ---- a finger --------------------------------------------------------------------------------
+func tap(at: Vector2) -> void:                  # chooses, or does the sensible thing with what is chosen
+	var p := world.to_tile(at)
+	match hud.mode:
+		"build":
+			var c := _ghost_cell(p)
+			var waiting: bool = touch.ghost.x >= 0.0 and Vector2(_ghost_cell(touch.ghost) - c).length() <= Sim.ty_def[build_type].size * 0.6
+			if waiting:
+				place(touch.ghost)
+			else:
+				touch.ghost = p
+		"amove", "power":
+			strike(p)
+		_:
+			var i := pick(p, 0.5)
+			if i >= 0 and sim.side[i] == me and not (_mine() and _works_on(i)):
+				_click(at, false, false, 0.5)
+			elif _mine():
+				_smart(p, false)
+			elif i >= 0:
+				_click(at, false, false, 0.5)
+			else:
+				_select([])
+
+# whether a tap on an own building is an order for what is chosen: help to build or repair, or gather
+func _works_on(i: int) -> bool:
+	if i < Sim.UMAX:
+		return false
+	for k in sel:
+		if k < Sim.UMAX:
+			if Sim.t_role[sim.type[k]] == 2 and (sim.done[i] < 1.0 or sim.hp[i] < Sim.t_hp[sim.type[i]]):
+				return true
+			if Sim.t_role[sim.type[k]] == 1 and Sim.keys[sim.type[i]] == "granary":
+				return true
+	return false
+
+func strike(p: Vector2) -> void:                # attack-move or the power of the army, at a place
+	if hud.mode == "amove":
+		_order(Sim.O_AMOVE, p)
+		world.markers.append([p, L.C.danger, world.clock])
+		sound.play("yes", world.looks[me], 0.5)
+	else:
+		_order(Sim.O_POWER, p)
+	_cancel()
+
+func whole_army() -> void:
+	var l: Array = []
+	for i in sim.n_units:
+		if sim.alive[i] == 1 and sim.side[i] == me and Sim.t_pop[sim.type[i]] > 0:
+			l.append(i)
+	_select(l)
+
+func jump_alarm() -> void:
+	_look_at(alarm_at if alarm_at.x >= 0 else Vector2(sim.map.starts[me][0], sim.map.starts[me][1]))
+
+func toggle_help() -> void:
+	hud.help = not (hud.help and clock < hud.help_until)
+	hud.help_until = clock + 9999.0
+
 # ---- orders ----------------------------------------------------------------------------------
 func _mine() -> bool:
 	return film.is_empty() and sel.size() > 0 and sim.side[sel[0]] == me
@@ -551,6 +861,20 @@ func _smart(p: Vector2, queued: bool, on_map := false) -> void:       # the righ
 func _cancel() -> void:
 	hud.mode = ""
 	build_type = -1
+	if touch:
+		touch.ghost = Vector2(-1, -1)
+
+func place(p: Vector2, again := false) -> void:       # the waiting building goes here
+	var c := _ghost_cell(p)
+	var why := sim.can_place(me, build_type, c.x, c.y)
+	if why != "":
+		hud.say({"koku": "Not enough koku", "blocked": "No room here", "unknown ground": "Nobody has seen this place yet"}.get(why, hud._why(why)), L.C.danger)
+		sound.play("no", 0, 0.6)
+		return
+	_order(Sim.O_BUILD, Vector2(c.x + 0.5, c.y + 0.5), build_type, again)
+	sound.play("yes", world.looks[me], 0.6)
+	if not again:
+		_cancel()
 
 func _command(id: String, arg: int) -> void:
 	match id:
@@ -585,8 +909,8 @@ func _command(id: String, arg: int) -> void:
 			_order(Sim.O_SELL)
 		"only":
 			_select(sel.filter(func(i: int) -> bool: return sim.type[i] == arg))
-		"tune":
-			_tune(arg)
+		"rspeed":
+			speed = arg
 
 func _tune(k: int) -> void:
 	if k == 0:
@@ -595,46 +919,65 @@ func _tune(k: int) -> void:
 		sim.order(me, [Sim.O_TUNE, [], int(hud.tuned[k] * 100.0), 0, k - 1, 0])
 
 func _pause() -> void:
-	if not playing or sim.winner >= 0:
+	if not playing or sim.winner >= 0 or menu.page != "":
 		return
 	_cancel()
+	touch.reset()
 	paused = true
-	menu.open("pause")
+	menu.show_pause()
 
 # ---- input -----------------------------------------------------------------------------------
 func _input(ev: InputEvent) -> void:
-	if ev is InputEventMouse:
+	if demo == "scene" or sheet != null:
+		return
+	if ev is InputEventScreenTouch and ev.pressed:
+		touch.enabled = true
+	elif (ev is InputEventKey or ev is InputEventJoypadButton) and ev.pressed and not touch.forced:
+		touch.enabled = false
+	var fake: bool = ev is InputEventMouse and ev.device == InputEvent.DEVICE_ID_EMULATION     # a finger that the engine also reports as a mouse
+	if ev is InputEventMouse and not fake:
 		mouse = ev.position
 		inside = true
-	if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
-		menu.held = ev.pressed
+		if ev is InputEventMouseButton and ev.pressed and not touch.forced:
+			touch.enabled = false
+	if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT and not fake:
 		hud.held = ev.pressed
 	if menu.page != "":
-		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-			menu.pressed = true
-		elif ev is InputEventKey and ev.pressed:
+		if ev is InputEventKey and ev.pressed and not ev.echo:
 			match ev.physical_keycode:
-				KEY_UP: menu.focus -= 1
-				KEY_DOWN, KEY_TAB: menu.focus += 1
-				KEY_LEFT: menu.step_x = -1
-				KEY_RIGHT: menu.step_x = 1
-				KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-					if not ev.echo:
-						menu.enter = true
-				KEY_ESCAPE:
-					if not ev.echo:
-						menu.escape()
 				KEY_F11: _full_screen()
+				KEY_F3: toggle_times()
+				KEY_F1:
+					if menu.page == "tuning":
+						menu.back()
+					elif menu.page == "pause" or (menu.page == "main" and not held):
+						show_tuning(menu.show_pause if menu.page == "pause" else menu.show_main)
+				KEY_ESCAPE:
+					menu.back()
+				_:
+					return
+			get_viewport().set_input_as_handled()
 		return
 	if not playing:
 		return
-	if ev is InputEventMouseMotion:
+	if ev is InputEventScreenTouch:
+		if ev.pressed:
+			touch.down(ev.index, ev.position)
+		else:
+			touch.up(ev.index)
+		get_viewport().set_input_as_handled()
+	elif ev is InputEventScreenDrag:
+		touch.move(ev.index, ev.position)
+	elif fake:
+		return
+	elif ev is InputEventMouseMotion:
 		if panning:
 			_look_at(world.cam - ev.relative / world.zoom)
 	elif ev is InputEventMouseButton:
 		_mouse_button(ev)
 	elif ev is InputEventKey and ev.pressed:
 		_key(ev)
+		get_viewport().set_input_as_handled()
 
 func _mouse_button(ev: InputEventMouseButton) -> void:
 	var p := world.to_tile(ev.position)
@@ -658,16 +1001,7 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 					p = (ev.position - hud.map_rect.position) / hud.map_rect.size.x * 160.0
 				match hud.mode:
 					"build":
-						var c := _ghost_cell(p)
-						var why := sim.can_place(me, build_type, c.x, c.y)
-						if why != "":
-							hud.say({"koku": "Not enough koku", "blocked": "No room here", "unknown ground": "Nobody has seen this place yet"}.get(why, hud._why(why)), L.C.danger)
-							sound.play("no", 0, 0.6)
-							return
-						_order(Sim.O_BUILD, Vector2(c.x + 0.5, c.y + 0.5), build_type, ev.shift_pressed)
-						sound.play("yes", world.looks[me], 0.6)
-						if not ev.shift_pressed:
-							_cancel()
+						place(p, ev.shift_pressed)
 					"amove":
 						_order(Sim.O_AMOVE, p, -1, ev.shift_pressed)
 						world.markers.append([p, L.C.danger, world.clock])
@@ -724,35 +1058,27 @@ func _key(ev: InputEventKey) -> void:
 			if sel.size():
 				hud.mode = "group"
 		KEY_H:
-			hud.help = not (hud.help and clock < hud.help_until)
-			hud.help_until = clock + 9999.0
+			toggle_help()
 		KEY_SPACE:
-			if alarm_at.x >= 0:
-				_look_at(alarm_at)
-			else:
-				_look_at(Vector2(sim.map.starts[me][0], sim.map.starts[me][1]))
+			jump_alarm()
 		KEY_PERIOD:
 			_idle_builder()
 		KEY_F2:
-			var l: Array = []
-			for i in sim.n_units:
-				if sim.alive[i] == 1 and sim.side[i] == me and Sim.t_pop[sim.type[i]] > 0:
-					l.append(i)
-			_select(l)
+			whole_army()
 		KEY_TAB:
 			_next_building()
 		KEY_F1:
-			hud.tuning = not hud.tuning
+			paused = true
+			show_tuning(resume)
 		KEY_F3:
-			hud.fps_on = not hud.fps_on
-			hud.step_worst = 0.0
+			toggle_times()
 		KEY_F11:
 			_full_screen()
 
 func _full_screen() -> void:
-	menu.set_.full = not menu.set_.full
-	_apply_settings()
-	_save_settings()
+	menu.prefs.video.full = not menu.prefs.video.full
+	menu.prefs.save()
+	menu.apply_prefs()
 
 func _idle_builder() -> void:
 	var l: Array = []
