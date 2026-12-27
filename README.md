@@ -1,6 +1,6 @@
 # Clashing Shadows
 
-Real-time strategy: Samurai against the Celestial Dragon Dynasty, in medieval or future dress.
+Real-time strategy: Samurai against the Celestial Dragon Dynasty, in four looks (Settings): Future Samurai, Comic, Retro and Medieval. The running match is saved on the way, so Continue brings it back after a reload or a closed window.
 
 **Play in the browser:** https://stewie-steward.github.io/clashing-shadows/ (test version; keyboard and mouse, or touch)
 

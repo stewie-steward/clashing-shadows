@@ -5,6 +5,7 @@ const Sim = preload("res://rules/sim.gd")
 const D = preload("res://rules/data.gd")
 const Map = preload("res://rules/map.gd")
 const Figures = preload("res://ui/figures.gd")
+const Painted = preload("res://ui/painted.gd")
 const S := 160
 const MAX := 2400                         # figures, banners and buildings on the screen at once
 
@@ -13,6 +14,12 @@ shader_type canvas_item;
 uniform sampler2D ter : filter_nearest;
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
 uniform float fut = 0.0;
+uniform float painted = 0.0;
+uniform sampler2D t_grass : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D t_woods : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D t_rock : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D t_road : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D t_rice : source_color, filter_linear_mipmap, repeat_enable;
 uniform float calm = 0.0;
 varying vec2 p;
 void vertex() { p = UV * 160.0; }
@@ -50,6 +57,15 @@ void fragment() {
 	else if (k == 6) {
 		float plank = step(0.86, fract((p.x + p.y) * 1.2));
 		c = mix(mix(vec3(0.60, 0.42, 0.25), vec3(0.34, 0.40, 0.47), fut), vec3(0.12, 0.09, 0.07), plank * 0.55);
+	}
+	if (painted > 0.5 && k != 3 && k != 6) {
+		vec2 uv = p / 8.0;
+		if (k == 1) c = texture(t_woods, uv).rgb;
+		else if (k == 2) c = texture(t_rock, uv).rgb;
+		else if (k == 4) c = texture(t_road, uv).rgb;
+		else if (k == 5) c = texture(t_rice, uv).rgb;
+		else c = texture(t_grass, uv).rgb;
+		c *= 0.92 + 0.16 * n1;
 	}
 	COLOR = vec4(c, 1.0);
 }
@@ -97,6 +113,7 @@ var sim: Sim
 var me := 0
 var show_all := false
 var looks := [0, 0]
+var art := ""                              # set before prepare(): the picture set of the future look
 var teams := [Color.WHITE, Color.WHITE]
 var calm := false
 var cam := Vector2(80, 80)
@@ -206,6 +223,7 @@ func prepare(s: Sim, player: int, looks_: Array, teams_: Array) -> void:
 	var f := Figures.new()
 	f.plan([[s.army[0], looks[0], teams[0]], [s.army[1], looks[1], teams[1]]])
 	f.land = looks[player]
+	f.art = art
 	vp.add_child(f)
 	add_child(vp)
 	for i in 2:
@@ -241,6 +259,7 @@ func prepare(s: Sim, player: int, looks_: Array, teams_: Array) -> void:
 	var gm := ground.material as ShaderMaterial
 	gm.set_shader_parameter("ter", ImageTexture.create_from_image(ter))
 	gm.set_shader_parameter("fut", float(looks[player]))
+	Painted.ground(gm, art if looks[player] == 1 else "")
 	_plant()
 
 func attach(s: Sim) -> void:

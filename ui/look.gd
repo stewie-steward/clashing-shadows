@@ -3,6 +3,10 @@ extends RefCounted
 const TITLE := "Clashing Shadows"
 const VERSION := preload("res://rules/data.gd").VERSION
 const LOOKS := ["Medieval", "Future"]
+# what the player picks as THEME: a look, drawn in code or from painted pictures (ui/painted.gd)
+const THEMES := ["FUTURE SAMURAI", "COMIC", "RETRO", "MEDIEVAL"]
+const THEME_LOOK := [1, 1, 1, 0]
+const THEME_ART := ["painted", "comic", "", ""]      # the folder under art/, "" for drawn in code
 
 const C := {
 	"bg0": Color("0c3a44"), "bg1": Color("06222a"), "bg2": Color("020c10"), "text": Color("e6fffd"), "muted": Color("7fb8bd"),

@@ -312,7 +312,7 @@ func shots() -> void:
 		await click(main.menu_layer.transform * (main.sheet._button_rect(0).get_center()))     # no BACK button: the theme is first
 		await wait(0.3)
 		check(main.sheet.theme == 1 and main.sheet.entries[0].group != had, "the sheet switches the theme")
-		await shot(name_ + "_medieval")
+		await shot(name_ + "_" + str(main.L.THEMES[1]).to_lower())
 
 # ---- the whole game with fingers only --------------------------------------------------------
 func finger(i: int, p: Vector2, down: bool) -> void:
@@ -519,7 +519,7 @@ func tour() -> void:
 	await choose("PLAY")
 	check(main.menu.page == "play", "Enter opens the match setup")
 	main.opt = {"army": int(opt("army", "0")), "foe": int(opt("foe", "0")), "level": int(opt("level", "0")), "look": int(opt("look", "1")),
-		"foe_look": int(opt("foelook", opt("look", "1"))), "color": 0, "foe_color": 1}
+		"foe_look": int(opt("foelook", opt("look", "1"))), "color": 0, "foe_color": 1, "art": opt("art", "painted")}
 	main.menu.show_play()
 	await wait(0.2)
 	await shot("3_setup")
@@ -663,8 +663,9 @@ func strengths() -> void:                             # a whole match on every s
 		o.foe_look = 1 - k / 2 % 2
 		o.level = k
 		await main.start(20 + k)
-		await main.set_look(1 - o.look)                    # the theme changes in a running match
-		check(main.world.looks == [o.look, o.look] and main.hud.looks == main.world.looks, "the theme switches both armies")
+		await main.set_theme(k % 4)                        # the theme changes in a running match
+		var look: int = main.L.THEME_LOOK[k % 4]
+		check(main.world.looks == [look, look] and main.hud.looks == main.world.looks, "the theme switches both armies")
 		main.most = 40.0
 		main.speed = 400.0
 		main.second = General.new(main.sim, 0, 3 if k == 3 else 2, 20 + k)      # plays for the person

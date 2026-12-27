@@ -4,6 +4,7 @@ extends Node2D
 const L = preload("res://ui/look.gd")
 const Sim = preload("res://rules/sim.gd")
 const D = preload("res://rules/data.gd")
+const Painted = preload("res://ui/painted.gd")
 const U := 104.0                          # pixels per tile while drawing, half of that in the finished atlas
 const SIZE := 4096
 const INK := Color("0a0d12")
@@ -14,6 +15,7 @@ var todo: Array = []
 var o := Vector2.ZERO
 var fut := false
 var land := 0                              # the look of trees, rocks and houses
+var art := ""                              # the picture set of the future look, "" for drawn in code
 var team := Color.WHITE
 var dark := Color.BLACK
 var glow := Color.WHITE
@@ -75,14 +77,58 @@ func _draw() -> void:
 		var army: int = sides[k][0]
 		if not D.UNITS.has(key) and not D.BUILDINGS.has(key):
 			fut = land == 1
-			_scenery(key)
+			if not (fut and _picture(key, q[4])):
+				_scenery(key)
 		elif D.BUILDINGS.has(key):
-			_building(key, army)
+			if not (fut and _picture(L.PREFIX[army] + "_" + key, q[4])):
+				_building(key, army)
 		elif q[3] < 0:
 			_flag(key, army)
-		else:
+		elif not (fut and _figure(L.full(army, key), D.UNITS[key].role, q[3], q[4])):
 			_unit(key, army, q[3])
 	draw_set_transform(Vector2.ZERO)
+
+# ---- painted pictures ------------------------------------------------------------------------
+# how large a picture may be drawn without leaving its cell (and running into a neighbour in the atlas)
+func _fit(name_: String, cell: Array) -> float:
+	var e: Dictionary = Painted.list(art)[name_]
+	var size := Painted.texture(art, name_).get_size()
+	var a := Vector2(e.anchor[0], e.anchor[1])
+	var s: float = e.h / size.y
+	for side in [[a.x, cell[2]], [size.x - a.x, cell[0] - cell[2]], [a.y, cell[3]], [size.y - a.y, cell[1] - cell[3]]]:
+		if side[0] > 0.0:
+			s = minf(s, maxf(0.0, side[1] - 0.05) / side[0])
+	return s / (e.h / size.y)
+
+func _picture(name_: String, cell: Array, move := Vector2.ZERO, fit := 0.0) -> bool:
+	if not Painted.has(art, name_):
+		return false
+	var e: Dictionary = Painted.list(art)[name_]
+	var t := Painted.texture(art, name_)
+	var s: float = e.h / t.get_size().y * (fit if fit > 0.0 else _fit(name_, cell))
+	var r := Rect2(move - Vector2(e.anchor[0], e.anchor[1]) * s, t.get_size() * s)
+	draw_texture_rect(t, r, false)
+	var mask := Painted.texture(art, name_ + "_team")
+	if mask:
+		draw_texture_rect(mask, r, false, Color(team, 0.7))       # the painting's light and shade stay visible
+	return true
+
+# f: as in _body. A missing walk or strike picture is the standing one, moved a little.
+func _figure(unit: String, role: String, f: int, cell: Array) -> bool:
+	if not Painted.has(art, unit + "_0"):
+		return false
+	var fit := 1.0                                      # one scale for all pictures of a unit
+	for k in 4:
+		if Painted.has(art, "%s_%d" % [unit, k]):
+			fit = minf(fit, _fit("%s_%d" % [unit, k], cell))
+	var name_ := "%s_%d" % [unit, f]
+	var move := Vector2.ZERO
+	if not Painted.has(art, name_):
+		name_ = unit + "_0"
+		move = [Vector2.ZERO, Vector2(0.02, -0.05), Vector2(-0.02, -0.02), Vector2(0.09, 0.0)][f]
+	if role != "flyer":
+		shade(0.55 if role in ["wagon", "cannon", "rider"] else 0.26, 0.12)
+	return _picture(name_, cell, move, fit)
 
 # ---- drawing helpers, all in tiles -----------------------------------------------------------
 func poly(p: Array, fill: Color, ink := 0.035, edge := INK) -> void:

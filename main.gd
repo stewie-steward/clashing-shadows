@@ -27,7 +27,7 @@ var hud: Hud
 var menu: Menu                               # the shared menu of the family (menu/)
 var pages := Pages.new()                    # what this game puts into it
 var touch: Touch
-var opt := {"army": 0, "foe": 1, "level": 1, "look": 1, "foe_look": 1, "color": 0, "foe_color": 1}
+var opt := {"army": 0, "foe": 1, "level": 1, "look": 1, "foe_look": 1, "color": 0, "foe_color": 1, "art": "painted"}
 var set_ := {"edge": true}
 var result := {}                            # the last finished match, for the end screen
 var held := false                           # a match waits behind the main menu
@@ -37,6 +37,8 @@ var keep := true                            # tests and demo pages save nothing
 var lock := 0.0                             # nobody skips the end screen with the last click
 var pixel := 1.0                            # screen pixels of one CSS pixel
 var settings_file := "user://settings.cfg"
+var run_file := "user://running.txt"         # the running match, so that a reload or a closed window does not lose it
+var stored := {}                             # a saved match found at the start, not yet continued
 var menu_layer: CanvasLayer                 # the menu is drawn on 1920 x 1080 and scaled into the window
 var bars: Control                           # what the menu leaves free left and right of it
 var sheet: Node2D
@@ -144,6 +146,8 @@ func _ready() -> void:
 	world.visible = false
 	hud.visible = false
 	_load_settings()
+	if keep and FileAccess.file_exists(run_file):
+		stored = Replay.read(FileAccess.get_file_as_string(run_file))
 	_layout()
 	menu.apply_prefs()
 	DisplayServer.window_set_title(L.TITLE)
@@ -169,6 +173,19 @@ func _notification(what: int) -> void:
 		inside = false
 		drag_from = Vector2(-1, -1)
 		panning = false
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_CLOSE_REQUEST]:
+		autosave()
+
+func autosave() -> void:
+	if keep and playing and not busy and sim.winner < 0 and film.is_empty():
+		var f := FileAccess.open(run_file, FileAccess.WRITE)
+		if f:
+			f.store_string(Replay.write(sim, match_seed, {"colors": [opt.color, opt.foe_color], "level": opt.level}))
+
+func drop_save() -> void:
+	stored = {}
+	if keep and FileAccess.file_exists(run_file):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(run_file))
 
 # ---- settings --------------------------------------------------------------------------------
 func _load_settings() -> void:
@@ -199,9 +216,15 @@ func save_settings() -> void:
 	f.save(settings_file)
 
 # the theme (a look for both armies): only the pictures, so a match or recording can change it in the middle
-func set_look(look: int) -> void:
+func theme() -> int:
+	return L.THEME_LOOK.find(0) if opt.look == 0 else maxi(0, L.THEME_ART.find(opt.art))
+
+func set_theme(k: int) -> void:
+	var look: int = L.THEME_LOOK[k]
 	opt.look = look
 	opt.foe_look = look
+	if look == 1:
+		opt.art = L.THEME_ART[k]
 	save_settings()
 	if sim == null or busy:
 		return
@@ -209,6 +232,7 @@ func set_look(look: int) -> void:
 	var shown := world.visible
 	var chosen := world.selected.duplicate()
 	world.visible = true
+	world.art = opt.art
 	await world.prepare(sim, me, [look, look], world.teams)
 	world.selected.merge(chosen)
 	world.visible = shown
@@ -217,9 +241,10 @@ func set_look(look: int) -> void:
 	busy = false
 
 func wipe() -> void:
+	drop_save()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_file))
 	set_.edge = not web
-	opt = {"army": 0, "foe": 1, "level": 1, "look": 1, "foe_look": 1, "color": 0, "foe_color": 1}
+	opt = {"army": 0, "foe": 1, "level": 1, "look": 1, "foe_look": 1, "color": 0, "foe_color": 1, "art": "painted"}
 
 # ---- menu and match --------------------------------------------------------------------------
 # ---- menu and match --------------------------------------------------------------------------
@@ -238,10 +263,11 @@ func watch(d: Dictionary) -> void:
 
 # asks before a match on hold is thrown away
 func ask_drop(then: Callable) -> void:
-	if held or (playing and sim.winner < 0 and film.is_empty()):
+	if held or stored.size() or (playing and sim.winner < 0 and film.is_empty()):
 		menu.confirm("LEAVE THE OLD MATCH?", "The running match is lost.", func() -> void:
 			held = false
-			then.call(), menu.show_main if held else menu.show_pause)
+			drop_save()
+			then.call(), menu.show_main if held or not playing else menu.show_pause)
 	else:
 		then.call()
 
@@ -260,6 +286,12 @@ func to_main() -> void:
 		menu.show_main()
 
 func resume_held() -> void:
+	if not held and stored.size():
+		var d := stored
+		stored = {}
+		await start(int(d.seed), {}, {}, d)
+		_pause()
+		return
 	held = false
 	menu.show_pause()
 
@@ -278,7 +310,7 @@ func surrender() -> void:
 func settings_back() -> Callable:
 	return menu.show_pause if playing and not held else menu.show_main.bind(3)
 
-func start(seed_: int, map := {}, film_ := {}) -> void:
+func start(seed_: int, map := {}, film_ := {}, saved := {}) -> void:
 	if busy:
 		return
 	busy = true
@@ -289,6 +321,15 @@ func start(seed_: int, map := {}, film_ := {}) -> void:
 	menu.open("loading", "LOADING ...", Callable())
 	await get_tree().process_frame
 	await get_tree().process_frame
+	stored = {}
+	if saved.size():
+		var x: Dictionary = saved.get("extra", {})
+		opt.army = int(saved.armies[0])
+		opt.foe = int(saved.armies[1])
+		opt.level = clampi(int(x.get("level", opt.level)), 0, 3)
+		if x.has("colors"):
+			opt.color = clampi(int(x.colors[0]), 0, 7)
+			opt.foe_color = clampi(int(x.colors[1]), 0, 7)
 	var o: Dictionary = opt.duplicate()
 	if film.size():
 		o.army = int(film.armies[0])
@@ -302,10 +343,13 @@ func start(seed_: int, map := {}, film_ := {}) -> void:
 	sim.want_events = true
 	bot = General.new(sim, 1, o.level, seed_)
 	second = null
+	if saved.size():
+		await _rebuild(seed_, o, saved)
 	hud.watch = film.size() > 0
 	var looks := [o.look, o.foe_look]
 	var teams := [L.TEAMS[o.color], L.TEAMS[o.foe_color]]
 	world.visible = true
+	world.art = opt.art
 	await world.prepare(sim, me, looks, teams)
 	sel = []
 	gens.clear()
@@ -319,7 +363,7 @@ func start(seed_: int, map := {}, film_ := {}) -> void:
 	hud.setup(sim, me, world, looks, teams)
 	hud.groups = groups
 	speed = hud.tuned[0]
-	if film.is_empty():
+	if film.is_empty() and saved.is_empty():
 		for k in range(1, 4):
 			if hud.tuned[k] != 1.0:
 				_tune(k)
@@ -328,12 +372,34 @@ func start(seed_: int, map := {}, film_ := {}) -> void:
 	menu.close()
 	paused = false
 	playing = true
-	hud.help = not touch.enabled
+	hud.help = not touch.enabled and saved.is_empty()
 	touch.reset()
 	_cancel()
 	sound.play("start", 0, 0.7)
-	if film.is_empty():
+	if saved.size():
+		_goals()
+	elif film.is_empty():
 		hud.say("Build a %s next to the yellow storehouse." % L.text(o.army, "granary", o.look), L.C.accent)
+
+# plays a saved match again up to where it was. The enemy general thinks along, so it goes on as before.
+func _rebuild(seed_: int, o: Dictionary, d: Dictionary) -> void:
+	for think in [true, false]:
+		if not think:                          # it did not come out the same: take every order from the record
+			sim = Sim.new(seed_, [o.army, o.foe], Map.valley())
+			sim.want_events = true
+			bot = General.new(sim, 1, o.level, seed_)
+		var list: Array = d.orders.filter(func(e: Array) -> bool: return int(e[1]) == me) if think else d.orders
+		var at := 0
+		while sim.t < int(d.steps) and sim.winner < 0:
+			at = Replay.feed(sim, {"orders": list}, at)
+			if think:
+				bot.think()
+			sim.step()
+			sim.events.clear()
+			if sim.t % 600 == 0:
+				await get_tree().process_frame
+		if sim.fingerprint() == d.hash:
+			return
 
 func _scale() -> float:
 	return maxf(0.5, minf(get_window().size.x / 1500.0, get_window().size.y / 900.0))
@@ -374,6 +440,7 @@ func _process(dt: float) -> void:
 		c.size = full
 		c.u = unit() * (1.0 if touch.enabled else menu.prefs.text_scale())
 	hud.touch = touch.enabled
+	hud.pix = pixel
 	hud.mouse = touch.pointer if touch.enabled and (touch.pointer.x >= 0.0 or not touch.forced) else mouse
 	hud.now = clock
 	hud.quiet = menu.page != ""
@@ -429,6 +496,8 @@ func _step() -> void:
 	sim.events.clear()
 	if sim.t % 20 == 0:
 		_goals()
+	if sim.t % 100 == 0:
+		autosave()
 	if film.size() and sim.t >= int(film.steps) and sim.winner < 0:      # a recording can end before the match does
 		sim.winner = me
 		sim.how = "end"
@@ -472,6 +541,8 @@ func _goals() -> void:
 func _finish() -> void:
 	var win := sim.winner == me
 	var watched := film.size() > 0
+	if not watched:
+		drop_save()
 	sound.play("win" if win else "lose", 0, 1.0)
 	_cancel()
 	touch.reset()
@@ -558,8 +629,8 @@ func show_sheet(back: Callable) -> void:
 	await list.prepare()
 	menu.close()
 	sheet = Sheet.new()
-	sheet.themes = Assets.THEMES
-	sheet.theme = 1 - int(opt.look)
+	sheet.themes = L.THEMES
+	sheet.theme = theme()
 	sheet.entries = list.entries(sheet.theme)
 	var shown: Node2D = sheet
 	sheet.set_theme = func(k: int) -> void: shown.entries = list.entries(k)
@@ -574,8 +645,8 @@ func show_sheet(back: Callable) -> void:
 
 # one composed moment from the real game, the same on every load and in every theme: fixed seed, then frozen
 func _demo_scene(theme: String) -> void:
-	var look := 0 if theme == "medieval" or theme == "retro" else 1
-	opt = {"army": 0, "foe": 1, "level": 2, "look": look, "foe_look": look, "color": 0, "foe_color": 1}
+	var look := 0 if theme == "medieval" else 1
+	opt = {"army": 0, "foe": 1, "level": 2, "look": look, "foe_look": look, "color": 0, "foe_color": 1, "art": {"retro": "", "comic": "comic"}.get(theme, "painted")}
 	await start(7)
 	playing = false
 	sim.no_win = true
@@ -754,6 +825,8 @@ func _group_key(k: int, set_it: bool, add: bool) -> void:
 				l.append(e[0])
 		if l.is_empty():
 			return
+		if hud.mode == "build":
+			_cancel()
 		_select(l)
 		if clock - last_group[0] < 0.4 and last_group[1] == k:
 			var m := Vector2.ZERO
@@ -941,6 +1014,7 @@ func _pause() -> void:
 		return
 	_cancel()
 	touch.reset()
+	autosave()
 	paused = true
 	menu.show_pause()
 
