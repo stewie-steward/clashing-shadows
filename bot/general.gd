@@ -10,8 +10,11 @@ const LEVELS := [
 	{"name": "Training", "every": 24, "orders": 75, "openings": ["balanced"], "attack": false, "counter": 0.0, "limit": 40, "villages": 0, "fixed": true},
 	{"name": "Easy", "every": 50, "orders": 34, "openings": ["balanced"], "attack": true, "earliest": 10800, "counter": 0.0, "limit": 45, "villages": 1, "slack": 1.35, "porters": 0.28},
 	{"name": "Normal", "every": 22, "orders": 80, "openings": ["fast", "balanced", "economy"], "attack": true, "counter": 0.5, "limit": 100, "villages": 2, "slack": 1.12, "porters": 0.9},
-	{"name": "Hard", "every": 8, "orders": 220, "openings": ["fast", "balanced", "economy"], "attack": true, "counter": 1.0, "limit": 100, "villages": 3, "slack": 1.0, "porters": 1.0},
+	{"name": "Hard", "every": 8, "orders": 220, "openings": ["fast"], "attack": true, "counter": 1.0, "limit": 100, "villages": 4, "slack": 1.0, "porters": 1.4,
+		"late": 26, "barracks": 2, "spare": 2500.0, "wave": 3600.0},   # porters after the opening, houses of each kind, koku before more of them, smallest later attack
 ]
+# The Samurai need their own numbers for the balanced opening, or the Dynasty wins most of these matches.
+const SAMURAI_BALANCED := {"attack": 4900, "mix": {"spear": 3, "archer": 3, "gunner": 2, "rider": 2, "elite": 1, "wagon": 1, "cannon": 1, "flyer": 1}}
 # A shopping list in order, then a mix of units to go on with.
 const OPENINGS := {
 	"fast": {"plan": ["dojo", "granary", "builder", "spear", "porter", "spear", "archer", "porter", "spear", "porter", "archer", "porter", "spear", "dojo", "spear", "archer", "spear", "archer", "spear", "archer", "spear", "kiln", "spear", "archer", "yard"],
@@ -61,7 +64,9 @@ func _init(s: Sim, side: int, level: int, seed_: int, opening := "") -> void:
 	lv = LEVELS[level]
 	rng = (seed_ * 7919 + side * 104729 + 1) & 0xFFFFFFFF
 	name_ = opening if opening != "" else lv.openings[_rand(lv.openings.size())]
-	op = OPENINGS[name_]
+	op = OPENINGS[name_].duplicate()
+	if name_ == "balanced" and s.army[side] == 0:
+		op.merge(SAMURAI_BALANCED, true)
 	plan = []
 	var most := int(op.porters * lv.get("porters", 1.0))
 	for k in op.plan:                                # a weaker general also has fewer porters from the start
@@ -241,7 +246,7 @@ func _economy() -> void:
 
 func _go_on() -> void:                       # after the opening
 	var sec := sim.t / 20
-	var full: int = 18 if sec > 420 else op.porters
+	var full: int = int(lv.get("late", 18)) if sec > 420 else op.porters
 	full = int(full * lv.get("porters", 1.0))
 	var places_left := 0
 	for b in range(Sim.UMAX, Sim.UMAX + sim.n_builds):
@@ -267,9 +272,9 @@ func _go_on() -> void:                       # after the opening
 				return
 	if _have("builder") + 0 == 0 and _builders() < 2:
 		_buy("builder")
-	if sim.koku[me] > 1500.0:
+	if sim.koku[me] > lv.get("spare", 1500.0):
 		var k := "yard" if _have("yard") < _have("dojo") else "dojo"
-		if _have(k) < 4 and not _coming.has(k):
+		if _have(k) < int(lv.get("barracks", 4)) and not _coming.has(k):
 			_buy(k)
 		elif _have("gun") < 3 and not _coming.has("gun"):
 			_buy("gun")
@@ -659,7 +664,7 @@ func _attack(at_home: Array, out: Array) -> void:
 		if t - scouted > 2600:                      # nothing seen lately: expects a match on equal terms
 			est = maxf(est, mine * 0.8)
 		var slack: float = lv.slack
-		var need := maxf(op.attack, 1.3 * est) if first_attack else maxf(2400.0, 1.1 * est)
+		var need := maxf(op.attack * lv.get("first", 1.0), lv.get("edge", 1.3) * est) if first_attack else maxf(lv.get("wave", 2400.0), lv.get("edge2", 1.1) * est)
 		if mine >= need * mood * slack or sim.pop[me] >= int(0.92 * lv.limit):
 			first_attack = false
 			attacks += 1
@@ -681,7 +686,7 @@ func _attack(at_home: Array, out: Array) -> void:
 	var mid := _middle(out)
 	var now := _value(out)
 	var foes := _seen_near(mid, 17.0)
-	if state != "back" and now < out_value * 0.35 and foes > now * 0.9:
+	if state != "back" and (now < out_value * 0.35 and foes > now * 0.9 or lv.has("flee") and foes > now * lv.flee):
 		_go_home(out)
 		return
 	match state:
