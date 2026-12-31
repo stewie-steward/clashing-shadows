@@ -2,7 +2,7 @@
 
 Real-time strategy: Samurai against the Celestial Dragon Dynasty, in four looks (Settings): Future Samurai, Comic, Retro and Medieval. The running match is saved on the way, so Continue brings it back after a reload or a closed window.
 
-**Play in the browser:** https://stewie-steward.github.io/clashing-shadows/ (test version; keyboard and mouse, or touch)
+**Play in the browser:** https://stewie-steward.github.io/clashing-shadows/ (keyboard and mouse, or touch)
 
 Destroy the enemy's keep, or hold three of the five villages for ten minutes in total. Your storehouses run dry, so sooner or later you must leave your walls.
 
