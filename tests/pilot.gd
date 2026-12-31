@@ -1,6 +1,7 @@
 extends Node
 # Drives the finished game without a person: real mouse and key events, pictures of the window, checks, exit code.
 # rts.exe -- --pilot=tour --out=C:/some/folder        web: index.html?pilot=tour
+const Teams = preload("res://tests/teams.gd")
 const Sim = preload("res://rules/sim.gd")
 const D = preload("res://rules/data.gd")
 const Map = preload("res://rules/map.gd")
@@ -44,9 +45,35 @@ func _ready() -> void:
 		"pages": await pages()
 		"touch": await touch()
 		"shots": await shots()
+		"teams": await teams()
 	note("END %s" % ("no errors" if failed.is_empty() else "%d failed" % failed.size()))
 	if not main.web:
 		get_tree().quit(0 if failed.is_empty() else 1)
+
+# teams&sides=8&level=2&minutes=30: computer sides only, nothing drawn. Says what a step costs on this device
+func teams() -> void:
+	var n := int(opt("sides", "8"))
+	var level := int(opt("level", "2"))
+	var s := Teams.new_sim(int(opt("seed", "3")), range(n).map(func(k: int) -> int: return k * int(opt("teams", str(n))) / n))
+	var g := range(n).map(func(k: int) -> General: return General.new(s, k, level, 3))
+	var us := PackedInt32Array()
+	var th := PackedInt32Array()
+	while s.t < int(opt("minutes", "30")) * 1200 and s.winner < 0:
+		var until := Time.get_ticks_msec() + 100
+		while Time.get_ticks_msec() < until:
+			var a := Time.get_ticks_usec()
+			for x: General in g:
+				x.think()
+			var b := Time.get_ticks_usec()
+			s.step()
+			us.append(Time.get_ticks_usec() - b)
+			th.append(b - a)
+			if s.t % 6000 == 0:
+				note("%d min: step %s, thinking %s, units %d, out %d, %s" % [s.t / 1200, Teams.times(us), Teams.times(th), Array(s.count).reduce(func(p: int, q: int) -> int: return p + q, 0), n - Array(s.out).count(0), s.fingerprint()])
+				us.clear()
+				th.clear()
+				break
+		await get_tree().process_frame
 
 func replay() -> void:                                # the recorded match must end the same on every machine
 	var d := Replay.read(FileAccess.get_file_as_string("res://tests/match.txt"))
@@ -205,7 +232,7 @@ func texts() -> Array:
 func pages() -> void:
 	var m: Control = main.menu
 	var size_ := "phone" if m.big() else "desk"
-	check(texts() == ["PLAY", "CONTINUE", "LEADERBOARD", "SETTINGS"] + ([] if main.web else ["QUIT"]) and line("CONTINUE").dead, "main menu: play, continue (greyed), leaderboard, settings, quit")
+	check(texts() == ["PLAY", "CONTINUE", "JOIN", "HOST", "LEADERBOARD", "SETTINGS"] + ([] if main.web else ["QUIT"]) and line("CONTINUE").dead, "main menu: play, continue (greyed), join, host, leaderboard, settings, quit")
 	await shot(size_ + "-01-main")
 	await press("PLAY")
 	check(m.page == "play" and line("STRENGTH") != null, "Play shows the choices of the match")

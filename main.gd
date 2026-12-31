@@ -17,6 +17,8 @@ const Touch = preload("res://ui/touch.gd")
 const Lib = preload("res://tests/lib.gd")
 const Sound = preload("res://ui/sound.gd")
 const Replay = preload("res://rules/replay.gd")
+const Match = preload("res://ui/match.gd")
+const Painted = preload("res://ui/painted.gd")
 const STEP := 0.05
 
 var sim: Sim
@@ -68,6 +70,7 @@ var step_us := PackedInt32Array()
 var layer: CanvasLayer
 var pilot: Node                              # tests drive the game through this
 var idle_turn := 0
+var match_: Match                             # a match with others from the play hub, else null
 var film := {}                                # a recording that is being watched
 var film_at := 0
 
@@ -155,6 +158,8 @@ func _ready() -> void:
 		_demo_scene(theme)
 	elif demo != "":
 		show_sheet(Callable())
+	elif Match.Net.match_id() != "":
+		join_match(Match.Net.match_id(), args)
 	else:
 		menu.show_main()
 	if want_pilot != "":
@@ -177,7 +182,7 @@ func _notification(what: int) -> void:
 		autosave()
 
 func autosave() -> void:
-	if keep and playing and not busy and sim.winner < 0 and film.is_empty():
+	if keep and playing and not busy and sim.winner < 0 and film.is_empty() and match_ == null:
 		var f := FileAccess.open(run_file, FileAccess.WRITE)
 		if f:
 			f.store_string(Replay.write(sim, match_seed, {"colors": [opt.color, opt.foe_color], "level": opt.level}))
@@ -253,6 +258,8 @@ func new_match() -> void:
 	start(int(Time.get_unix_time_from_system()) & 0xFFFFFF)
 
 func restart() -> void:
+	if match_:
+		return
 	if film.size():
 		watch(film)
 	else:
@@ -305,7 +312,7 @@ func _leave() -> void:
 
 func surrender() -> void:
 	resume()
-	sim.order(me, [Sim.O_SURRENDER, [], 0, 0, -1, 0])
+	act([Sim.O_SURRENDER, [], 0, 0, -1, 0])
 
 func settings_back() -> Callable:
 	return menu.show_pause if playing and not held else menu.show_main.bind(3)
@@ -346,8 +353,21 @@ func start(seed_: int, map := {}, film_ := {}, saved := {}) -> void:
 	if saved.size():
 		await _rebuild(seed_, o, saved)
 	hud.watch = film.size() > 0
-	var looks := [o.look, o.foe_look]
-	var teams := [L.TEAMS[o.color], L.TEAMS[o.foe_color]]
+	await _show([o.look, o.foe_look], [L.TEAMS[o.color], L.TEAMS[o.foe_color]])
+	speed = hud.tuned[0]
+	if film.is_empty() and saved.is_empty():
+		for k in range(1, 4):
+			if hud.tuned[k] != 1.0:
+				_tune(k)
+	_begin()
+	hud.help = not touch.enabled and saved.is_empty()
+	if saved.size():
+		_goals()
+	elif film.is_empty():
+		hud.say("Build a %s next to the yellow storehouse." % L.text(o.army, "granary", o.look), L.C.accent)
+
+# the pictures and the view for a new match
+func _show(looks: Array, teams: Array) -> void:
 	world.visible = true
 	world.art = opt.art
 	await world.prepare(sim, me, looks, teams)
@@ -362,24 +382,16 @@ func start(seed_: int, map := {}, film_ := {}, saved := {}) -> void:
 	world.zoom = (26.0 if touch.enabled else 34.0) * unit()
 	hud.setup(sim, me, world, looks, teams)
 	hud.groups = groups
-	speed = hud.tuned[0]
-	if film.is_empty() and saved.is_empty():
-		for k in range(1, 4):
-			if hud.tuned[k] != 1.0:
-				_tune(k)
+
+func _begin() -> void:
 	hud.visible = true
 	busy = false
 	menu.close()
 	paused = false
 	playing = true
-	hud.help = not touch.enabled and saved.is_empty()
 	touch.reset()
 	_cancel()
 	sound.play("start", 0, 0.7)
-	if saved.size():
-		_goals()
-	elif film.is_empty():
-		hud.say("Build a %s next to the yellow storehouse." % L.text(o.army, "granary", o.look), L.C.accent)
 
 # plays a saved match again up to where it was. The enemy general thinks along, so it goes on as before.
 func _rebuild(seed_: int, o: Dictionary, d: Dictionary) -> void:
@@ -448,9 +460,22 @@ func _process(dt: float) -> void:
 	if touch.visible:
 		touch.tick(dt)
 		touch.queue_redraw()
+	if match_:
+		_match_page()
 	if not playing:
 		return
-	if not paused and sim.winner < 0:
+	if match_:
+		match_.pump(dt)
+		if not playing:
+			return
+		if sim.winner >= 0 and not ended:
+			_match_end()
+		if menu.page == "":
+			_camera(dt)
+		acc = match_.net.alpha() * STEP
+		if bare:
+			return
+	elif not paused and sim.winner < 0:
 		acc = minf(acc + dt * speed, STEP * most)
 		while acc >= STEP:
 			acc -= STEP
@@ -473,8 +498,15 @@ func _process(dt: float) -> void:
 	hud.queue_redraw()
 
 func _step() -> void:
+	if match_ and (bare or match_.far()):        # only catching up: nothing to be seen or heard
+		match_.think()
+		sim.step()
+		sim.events.clear()
+		return
 	world.before_step()
-	if film.size():
+	if match_:
+		match_.think()
+	elif film.size():
 		film_at = Replay.feed(sim, film, film_at)
 	else:
 		bot.think()
@@ -496,7 +528,7 @@ func _step() -> void:
 	sim.events.clear()
 	if sim.t % 20 == 0:
 		_goals()
-	if sim.t % 100 == 0:
+	if sim.t % 100 == 0 and match_ == null:
 		autosave()
 	if film.size() and sim.t >= int(film.steps) and sim.winner < 0:      # a recording can end before the match does
 		sim.winner = me
@@ -508,7 +540,7 @@ func _event(e: Array) -> void:
 		seen = world.visible_(e[1]) or world.visible_(e[2])
 		e.append(sim.side[e[1]])
 	elif e[0] == Sim.EV_BLAST:
-		seen = sim.seen[me][int(e[4]) * 160 + int(e[3])] >= sim.t / 10
+		seen = sim.seen[me][int(e[4]) * sim.S + int(e[3])] >= sim.t / 10
 	sound.event(e, me, world.looks, world.cam, world.zoom, seen)
 	match e[0]:
 		Sim.EV_ALARM:
@@ -527,10 +559,22 @@ func _event(e: Array) -> void:
 					hud.say("%s lost." % hud.name_of(e[5]), L.C.danger)
 		Sim.EV_VILLAGE:
 			hud.pings.append([Vector2(e[3], e[4]), clock, world.teams[e[2]]])
-			hud.say("You hold a village." if e[2] == me else "The enemy took a village.", L.C.ok if e[2] == me else L.C.danger)
+			if match_:
+				hud.say("You hold a village." if e[2] == me else "%s holds a village." % match_.name_of(e[2]), L.C.danger if sim.foes(e[2], me) else L.C.ok)
+			else:
+				hud.say("You hold a village." if e[2] == me else "The enemy took a village.", L.C.ok if e[2] == me else L.C.danger)
 		Sim.EV_POWER:
 			hud.pings.append([Vector2(e[3], e[4]), clock, L.C.honour])
-			hud.say("%s: %s" % ["You" if e[2] == me else "Enemy", L.ARMY[e[1]].power[world.looks[e[2]]]], L.C.honour)
+			hud.say("%s: %s" % ["You" if e[2] == me else match_.name_of(e[2]) if match_ else "Enemy", L.ARMY[e[1]].power[world.looks[e[2]]]], L.C.honour)
+
+		Sim.EV_OUT:
+			hud.say("%s out of the match." % ("You are" if e[1] == me else match_.name_of(e[1]) + " is"), L.C.ok if sim.foes(e[1], me) else L.C.danger)
+			if e[1] == me and sim.winner < 0:
+				_cancel()
+				_select([])
+				if sim.held(sim.team[me]) == 0 and not range(sim.sides).any(func(k: int) -> bool: return sim.team[k] == sim.team[me] and sim.out[k] == 0):
+					world.show_all = true                # nobody left to tell it to
+					world.fog_tex = null
 
 func _goals() -> void:
 	hud.goals[0] = hud.goals[0] or sim.have[me].has("granary")
@@ -560,6 +604,130 @@ func _finish() -> void:
 	if not watched:
 		_write_score(win, code)
 	show_end(code)
+
+# ---- a match with others ---------------------------------------------------------------------
+var ended := false                            # the end page is open
+var bare := false                             # a test without a screen: nothing is drawn
+var _loaded := 0                              # pictures that are ready, in percent
+var _wait_for := ""                           # what the page says that is open because of the connection
+var _lost_at := 0.0
+
+func join_match(id: String, args: PackedStringArray) -> void:
+	bare = DisplayServer.get_name() == "headless"
+	match_ = Match.new()
+	match_.main = self
+	for a in args:
+		if a.begins_with("--mp-robot="):         # a test: plays by itself and quits
+			match_.robot_time = maxf(1.0, a.get_slice("=", 1).to_float())
+			Engine.max_fps = 30
+			get_tree().create_timer(match_.robot_time).timeout.connect(get_tree().quit)
+	add_child(match_)
+	match_.began.connect(_open_match)
+	if not bare:
+		await _warm()
+	match_.begin(id)
+
+# The pictures of a theme take a while on a slow device: before joining, so that nobody starts behind the others.
+func _warm() -> void:
+	var l := Painted.list(opt.art).keys() + Painted.GROUND.map(func(x: String) -> String: return "ground_" + x) if opt.look == 1 and opt.art != "" else []
+	for k in l.size():
+		_loaded = k * 100 / l.size()
+		Painted.texture(opt.art, l[k])
+		Painted.texture(opt.art, l[k] + "_team")
+		if k % 3 == 0:
+			await get_tree().process_frame
+	_loaded = 100
+
+func _open_match() -> void:
+	while busy:                                  # a second start while the first one is still loading
+		await get_tree().process_frame
+	busy = true
+	playing = false
+	ended = false
+	sim = match_.sim
+	me = maxi(0, match_.net.you)
+	var watching: bool = match_.net.you < 0
+	hud.watch = watching
+	hud.match_ = match_
+	if bare:
+		busy = false
+		playing = true
+		return
+	var looks := range(sim.sides).map(func(_k: int) -> int: return opt.look)
+	await _show(looks, range(sim.sides).map(func(k: int) -> Color: return L.TEAMS[k]))
+	world.show_all = watching
+	speed = 1.0
+	_begin()
+	hud.help = not touch.enabled and not watching
+	if not watching:
+		hud.say("You are %s, at the marked keep." % L.TEAM_NAMES[me], world.teams[me].lightened(0.3))
+
+func _match_page() -> void:                    # waiting, catching up, connection lost: a page over the battlefield
+	var net: Node = match_.net
+	if net.state != "lost":
+		_lost_at = clock
+	var title := ""
+	var text := ""
+	match net.state if _loaded == 100 or bare else "loading":
+		"loading":
+			title = "LOADING ..."
+			text = "%d%%" % _loaded
+		"connecting":
+			title = "CONNECTING"
+		"waiting":
+			var l: Array[String] = []
+			for k in net.online.size():
+				if not net.online[k]:
+					l.append(match_.name_of(k))
+			title = "WAITING FOR THE OTHERS"
+			text = "%s still loading." % (", ".join(l) + (" is" if l.size() == 1 else " are")) if l.size() else "All are here."
+		"lost":
+			if clock - _lost_at > 1.5:
+				title = "CONNECTION LOST"
+				text = "Trying again. The others play on."
+		"failed":
+			title = "NO MATCH"
+			text = net.message
+		"running":
+			if busy or not playing:
+				title = "LOADING ..."
+			elif match_.far():
+				title = "CATCHING UP"
+				text = "%s of %s" % [L.clock(match_.played), L.clock(match_.played + int(net.behind() * 20.0))]
+		"ended":
+			if sim and sim.winner < 0 and not match_.far() and playing:
+				title = "THE MATCH IS CLOSED"
+				text = "Everybody has left, or it ran for too long."
+	if ended or title + text == _wait_for:
+		return
+	if title != "" and menu.page == "wait" and _wait_for.begins_with(title) and menu.items.size() > 1 and text != "":
+		menu.items[0].text = text
+		menu.items[0].queue_redraw()
+	elif title != "":
+		menu.show_wait(title, text, match_.leave)
+	elif menu.page == "wait":
+		menu.close()
+	_wait_for = title + text
+
+func _match_end() -> void:                     # the same page for everybody
+	ended = true
+	var mine: bool = match_.net.you >= 0 and sim.winner == sim.team[me]
+	var winners := range(sim.sides).filter(func(k: int) -> bool: return sim.team[k] == sim.winner)
+	match_.net.end({"winners": winners, "how": sim.how, "t": sim.t / 20})
+	if bare:
+		return
+	sound.play("win" if mine else "lose", 0, 1.0)
+	_cancel()
+	touch.reset()
+	world.show_all = true
+	world.fog_tex = null
+	var rows: Array = [[{"keep": "The last keep has fallen", "villages": "%d villages held for ten minutes" % sim.need, "surrender": "The others gave up"}.get(sim.how, ""), L.clock(sim.t)]]
+	var order := range(sim.sides)
+	order.sort_custom(func(a: int, b: int) -> bool: return [int(sim.team[a] != sim.winner), sim.team[a], a] < [int(sim.team[b] != sim.winner), sim.team[b], b])
+	for k: int in order:
+		var state := "won" if sim.team[k] == sim.winner and sim.out[k] == 0 else "out at " + L.clock(sim.out[k]) if sim.out[k] else "lost"
+		rows.append([match_.name_of(k), "%s, %d koku, %d lost" % [state, int(sim.earned[k]), int(sim.lost_value[k])]])
+	menu.show_result("WATCHED" if match_.net.you < 0 else "VICTORY" if mine else "DEFEAT", rows, match_.net.back_to_hub)
 
 # one line in the leaderboard for a match played to its end
 func _write_score(win: bool, code: String) -> void:
@@ -688,7 +856,7 @@ func _camera(dt: float) -> void:
 		_look_at(world.cam + v.normalized() * dt * 950.0 * unit() / world.zoom)
 
 func _look_at(p: Vector2) -> void:
-	world.cam = p.clamp(Vector2(4, 4), Vector2(156, 158))
+	world.cam = p.clamp(Vector2(4, 4), Vector2(sim.S - 4, sim.S - 2) if sim else Vector2(156, 158))
 
 func _zoom(f: float, at: Vector2) -> void:
 	var before := world.to_tile(at)
@@ -905,8 +1073,15 @@ func toggle_help() -> void:
 func _mine() -> bool:
 	return film.is_empty() and sel.size() > 0 and sim.side[sel[0]] == me
 
+func act(o: Array) -> void:                    # with others an order goes over the network first
+	if match_:
+		if not match_.send(o):
+			hud.say("No connection", L.C.danger)
+	else:
+		sim.order(me, o)
+
 func _order(kind: int, p := Vector2.ZERO, k := -1, queued := false) -> void:
-	sim.order(me, [kind, sel.duplicate(), int(p.x * 100.0), int(p.y * 100.0), k, int(queued)])
+	act([kind, sel.duplicate(), int(p.x * 100.0), int(p.y * 100.0), k, int(queued)])
 
 func _smart(p: Vector2, queued: bool, on_map := false) -> void:       # the right button: the sensible thing for this place
 	if not _mine():
@@ -922,7 +1097,7 @@ func _smart(p: Vector2, queued: bool, on_map := false) -> void:       # the righ
 		world.markers.append([p, L.C.accent, world.clock])
 		sound.play("yes", look, 0.4)
 		return
-	if e >= 0 and sim.side[e] != me:
+	if e >= 0 and sim.foes(sim.side[e], me):
 		_order(Sim.O_ATTACK, p, e, queued)
 		world.markers.append([Vector2(sim.px[e], sim.py[e]), L.C.danger, world.clock])
 		sound.play("yes", look, 0.5)
@@ -937,15 +1112,15 @@ func _smart(p: Vector2, queued: bool, on_map := false) -> void:       # the righ
 			_: rest.append(i)
 	var at := [int(p.x * 100.0), int(p.y * 100.0)]
 	if porters.size() and (store >= 0 or (e >= Sim.UMAX and Sim.keys[sim.type[e]] == "granary")):
-		sim.order(me, [Sim.O_GATHER, porters, at[0], at[1], store, 0])
+		act([Sim.O_GATHER, porters, at[0], at[1], store, 0])
 		porters = []
 	if builders.size() and e >= Sim.UMAX and (sim.done[e] < 1.0 or sim.hp[e] < Sim.t_hp[sim.type[e]]):
-		sim.order(me, [Sim.O_HELP, builders, at[0], at[1], e, int(queued)])
+		act([Sim.O_HELP, builders, at[0], at[1], e, int(queued)])
 		builders = []
 	rest.append_array(porters)
 	rest.append_array(builders)
 	if rest.size():
-		sim.order(me, [Sim.O_MOVE, rest, at[0], at[1], -1, int(queued)])
+		act([Sim.O_MOVE, rest, at[0], at[1], -1, int(queued)])
 	world.markers.append([p, L.C.ok, world.clock])
 	sound.play("yes", look, 0.4)
 
@@ -1014,6 +1189,9 @@ func _pause() -> void:
 		return
 	_cancel()
 	touch.reset()
+	if match_:                                   # nothing stops: only settings, or leaving
+		menu.show_leave("Your troops and buildings will be gone." if match_.net.you >= 0 and sim.out[me] == 0 else "", match_.leave)
+		return
 	autosave()
 	paused = true
 	menu.show_pause()
@@ -1039,7 +1217,7 @@ func _input(ev: InputEvent) -> void:
 			match ev.physical_keycode:
 				KEY_F11: _full_screen()
 				KEY_F3: toggle_times()
-				KEY_F1:
+				KEY_F1 when match_ == null:
 					if menu.page == "tuning":
 						menu.back()
 					elif menu.page == "pause" or (menu.page == "main" and not held):
@@ -1090,7 +1268,7 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 					hud.pressed = true
 					return
 				if on_map:
-					p = (ev.position - hud.map_rect.position) / hud.map_rect.size.x * 160.0
+					p = (ev.position - hud.map_rect.position) / hud.map_rect.size.x * sim.S
 				match hud.mode:
 					"build":
 						place(p, ev.shift_pressed)
@@ -1118,7 +1296,7 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 			if hud.mode != "":
 				_cancel()
 			elif hud.map_rect.has_point(ev.position):
-				_smart((ev.position - hud.map_rect.position) / hud.map_rect.size.x * 160.0, ev.shift_pressed, true)
+				_smart((ev.position - hud.map_rect.position) / hud.map_rect.size.x * sim.S, ev.shift_pressed, true)
 			elif not over:
 				_smart(p, ev.shift_pressed)
 
@@ -1160,8 +1338,9 @@ func _key(ev: InputEventKey) -> void:
 		KEY_TAB:
 			_next_building()
 		KEY_F1:
-			paused = true
-			show_tuning(resume)
+			if match_ == null:
+				paused = true
+				show_tuning(resume)
 		KEY_F3:
 			toggle_times()
 		KEY_F11:

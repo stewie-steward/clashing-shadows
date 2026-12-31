@@ -4,7 +4,6 @@ extends RefCounted
 # It stands outside the rules, like a player: a recording holds its orders, not its thoughts.
 const Sim = preload("res://rules/sim.gd")
 const D = preload("res://rules/data.gd")
-const S := 160
 
 const LEVELS := [
 	{"name": "Training", "every": 24, "orders": 75, "openings": ["balanced"], "attack": false, "counter": 0.0, "limit": 40, "villages": 0, "fixed": true},
@@ -25,6 +24,7 @@ const OPENINGS := {
 		"attack": 6000, "porters": 18, "mix": {"spear": 1, "archer": 2, "gunner": 3, "rider": 2, "elite": 3, "wagon": 3, "cannon": 2, "flyer": 2}, "council": 450, "field": 170},
 }
 
+var S := 160                             # tiles along one edge of the map
 var sim: Sim
 var me := 0
 var foe := 1
@@ -40,6 +40,7 @@ var home := Vector2.ZERO                 # only for its own planning, positions 
 var enemy_home := Vector2.ZERO
 var spot := Vector2.ZERO                 # where squads gather
 var places: Dictionary = {}              # sorted building places for each kind
+var tried: Dictionary = {}               # in a match with others: where the search for a place goes on next time
 var mem: Dictionary = {}                 # enemy squads seen: key -> [value, x, y, step, type]
 var duty: Dictionary = {}                # squad key -> "village 3", "scout", "out"
 var state := "home"                      # home, gather, go, back
@@ -56,12 +57,17 @@ var threat := 0.0
 var threat_at := Vector2.ZERO
 var first_out := -1                      # step of the first attack, for the tests
 var exploring: Dictionary = {}
+var send := Callable()                   # who gives orders like a player over the network: send.call(order) instead of sim.order()
 
 func _init(s: Sim, side: int, level: int, seed_: int, opening := "") -> void:
 	sim = s
+	S = s.S
 	me = side
 	foe = 1 - side
 	lv = LEVELS[level]
+	if s.multi:                                      # less room for everybody
+		lv = lv.duplicate()
+		lv.limit = lv.limit * s.places / 100
 	rng = (seed_ * 7919 + side * 104729 + 1) & 0xFFFFFFFF
 	name_ = opening if opening != "" else lv.openings[_rand(lv.openings.size())]
 	op = OPENINGS[name_].duplicate()
@@ -83,11 +89,31 @@ func _init(s: Sim, side: int, level: int, seed_: int, opening := "") -> void:
 	for r in unit_of:
 		role_of[unit_of[r]] = r
 	var p: Array = s.map.starts[side]
-	var q: Array = s.map.starts[foe]
 	home = Vector2(p[0], p[1])
+	if s.multi:
+		_aim()
+	var q: Array = s.map.starts[foe]
 	enemy_home = Vector2(q[0], q[1])
 	spot = home + (enemy_home - home).normalized() * 13.0
 	since = _rand(200)
+
+# In a match with others: the nearest hostile side that still stands. Between two equally near ones the dice decide.
+func _aim() -> void:
+	var bd := 1e9
+	for k in sim.sides:
+		if sim.foes(k, me) and sim.out[k] == 0:
+			var p: Array = sim.map.starts[k]
+			var d := home.distance_to(Vector2(p[0], p[1])) + _rand(12)
+			if d < bd:
+				bd = d
+				foe = k
+
+# For the comparison between the players: a number that changes with everything it thinks.
+func mind() -> int:
+	var h := rng
+	for v: int in [foe, plan.size(), mem.size(), duty.size(), exploring.size(), since, attacks, weak, scouted, state.hash(), int(budget * 1000.0), int(threat), int(target.x * 100.0), int(target.y * 100.0), int(stage.x * 100.0), int(stage.y * 100.0), int(out_value)]:
+		h = (h * 31 + v) & 0x7FFFFFFFFFFF
+	return h
 
 func _rand(n: int) -> int:
 	rng = (rng + 0x6D2B79F5) & 0xFFFFFFFF
@@ -106,7 +132,11 @@ func _order(kind: int, list: Array, p := Vector2.ZERO, k := -1, queued := 0) -> 
 	if budget < 1.0:
 		return false
 	budget -= 1.0
-	sim.order(me, [kind, list, int(p.x * 100.0), int(p.y * 100.0), k, queued])
+	var o := [kind, list, int(p.x * 100.0), int(p.y * 100.0), k, queued]
+	if send.is_valid():
+		send.call(o)
+	else:
+		sim.order(me, o)
 	return true
 
 func think() -> void:                      # called before every step
@@ -114,6 +144,15 @@ func think() -> void:                      # called before every step
 	budget = minf(12.0, budget + lv.orders / 1200.0)
 	if sim.winner >= 0:
 		return
+	if sim.multi and (sim.out[me] or sim.out[foe]):
+		if sim.out[me]:
+			return
+		_aim()                                           # the enemy has fallen: home first, then the next one
+		enemy_home = Vector2(sim.map.starts[foe][0], sim.map.starts[foe][1])
+		spot = home + (enemy_home - home).normalized() * 13.0
+		if state != "home":
+			state = "back"
+			since = t
 	var every: int = lv.every
 	var turn := t + me * 3
 	if turn % 20 == 0:
@@ -133,13 +172,13 @@ func _watch() -> void:
 	threat = 0.0
 	var near := 1e9
 	for i in sim.n_units:
-		if sim.side[i] != foe or sim.alive[i] != 1 or not sim.can_see(me, i):
+		if sim.alive[i] != 1 or not sim.foes(sim.side[i], me) or not sim.can_see(me, i):
 			continue
 		var ty := sim.type[i]
 		if Sim.t_pop[ty] == 0:
 			continue
 		var v := Sim.t_cost[ty] * sim.hp[i] / Sim.t_hp[ty]
-		mem[_key(i)] = [v, sim.px[i], sim.py[i], t, ty]
+		mem[_key(i)] = [v, sim.px[i], sim.py[i], t, ty, sim.side[i]]
 		var b := _near_base(sim.px[i], sim.py[i], 15.0)
 		if b >= 0:
 			threat += v
@@ -161,7 +200,8 @@ func _near_base(x: float, y: float, r: float) -> int:
 func enemy_value() -> float:
 	var v := 0.0
 	for m in mem.values():
-		v += m[0]
+		if m[5] == foe:
+			v += m[0]
 	for b in range(Sim.UMAX, Sim.UMAX + sim.n_builds):
 		if sim.known[me][b] and sim.side[b] == foe and sim.alive[b] == 1 and Sim.t_kind[sim.type[b]] >= 0:
 			v += 600.0 if sim.type[b] != Sim.tid["keep"] else 500.0
@@ -248,6 +288,8 @@ func _go_on() -> void:                       # after the opening
 	var sec := sim.t / 20
 	var full: int = int(lv.get("late", 18)) if sec > 420 else op.porters
 	full = int(full * lv.get("porters", 1.0))
+	if sim.multi:
+		full = mini(full, sim.most * 2 / 5)
 	var places_left := 0
 	for b in range(Sim.UMAX, Sim.UMAX + sim.n_builds):
 		if sim.alive[b] == 1 and sim.side[b] == me and sim.done[b] >= 1.0 and Sim.keys[sim.type[b]] == "granary" and _store_left(b) > 0.0:
@@ -427,6 +469,15 @@ func _place(k: String) -> Vector2:
 				l.append([s + _rand(100) * 0.02, int(home.x) + x, int(home.y) + y])
 		l.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 		places[k] = l
+	if sim.multi:                                  # a few places each time
+		var from: int = tried.get(k, 0)
+		tried[k] = (from + 30) % 150
+		for n in range(from, mini(from + 30, places[k].size())):
+			var q: Array = places[k][n]
+			if sim.can_place(me, ty, q[1] - z / 2, q[2] - z / 2) == "" and _roomy(q[1] - z / 2, q[2] - z / 2, z):
+				tried[k] = 0
+				return Vector2(q[1] - z / 2 + 0.5, q[2] - z / 2 + 0.5)
+		return Vector2(-1, -1)
 	var tries := 0
 	for q in places[k]:
 		tries += 1
@@ -459,6 +510,8 @@ func _granary_place(ty: int) -> Vector2:
 		var s: Array = sim.map.stores[k]
 		var p := Vector2(s[0], s[1])
 		if sim.stock[k] < 1500.0 or p.distance_to(home) > p.distance_to(enemy_home) * 1.1:
+			continue
+		if sim.multi and k / 3 != me and not sim.foes(k / 3, me) and sim.out[k / 3] == 0:      # that is where a friend lives
 			continue
 		var taken := false
 		for b in range(Sim.UMAX, Sim.UMAX + sim.n_builds):
@@ -589,8 +642,8 @@ func _villages(at_home: Array, guards: Dictionary, out: Array) -> void:
 					for i in g:
 						duty.erase(_key(i))
 					_order(Sim.O_MOVE, g, spot)
-		else:
-			list.append([p.distance_to(home) + (30.0 if sim.vil_owner[v] == foe else 0.0) + _seen_near(p, 12.0, 900) * 0.05, v])
+		elif sim.vil_owner[v] < 0 or sim.foes(sim.vil_owner[v], me):
+			list.append([p.distance_to(home) + (30.0 if sim.vil_owner[v] >= 0 else 0.0) + _seen_near(p, 12.0, 900) * 0.05, v])
 	if held >= want or list.is_empty() or at_home.size() < 3:
 		return
 	list.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])

@@ -1,11 +1,8 @@
 extends RefCounted
 # Way finding: one distance field for each goal, shared by everybody who walks there.
 # A field grows outward from its goal, a limited number of tiles in each step, so no step is slow.
-const S := 160
 const FAR := 0x3FFFFFFF
 const RING := 24                       # larger than the dearest single step (14 + 9)
-const KEEP := 48                       # fields that stay in memory
-const OFF: Array[int] = [-160, -159, 1, 161, 160, 159, -1, -161]
 const COST: Array[int] = [10, 14, 10, 14, 10, 14, 10, 14]
 
 class Field:
@@ -20,8 +17,13 @@ class Field:
 	var dist := PackedInt32Array()
 	var before := PackedInt32Array()    # the outdated distances, used until the new ones arrive
 
-static var nb_off: Array[PackedInt32Array] = []
-static var nb_cost: Array[PackedInt32Array] = []
+static var shared: Dictionary = {}      # size of the map -> [nb_off, nb_cost]
+
+var S := 160                           # tiles along one edge
+var KEEP := 48                         # fields that stay in memory
+var OFF: Array[int] = []
+var nb_off: Array[PackedInt32Array] = []
+var nb_cost: Array[PackedInt32Array] = []
 
 var blk := PackedByteArray()           # 0 free, 1 terrain, 2 building
 var mask := PackedByteArray()          # which of the eight neighbours can be entered
@@ -30,9 +32,15 @@ var version := 1
 var fields: Dictionary = {}
 var work: Array[Field] = []
 var cells := 0                         # tiles worked on in the last step
+var lazy := false                      # fields nobody waits for do not grow: for many players on a large map
 
-func _init(blocked: PackedByteArray) -> void:
-	if nb_off.is_empty():
+func _init(blocked: PackedByteArray, size := 160) -> void:
+	S = size
+	OFF = [-S, 1 - S, 1, S + 1, S, S - 1, -1, -S - 1]
+	if shared.has(S):
+		nb_off = shared[S][0]
+		nb_cost = shared[S][1]
+	else:
 		for m in 256:
 			var o := PackedInt32Array()
 			var c := PackedInt32Array()
@@ -42,6 +50,7 @@ func _init(blocked: PackedByteArray) -> void:
 					c.append(COST[q])
 			nb_off.append(o)
 			nb_cost.append(c)
+		shared[S] = [nb_off, nb_cost]
 	blk = blocked
 	mask.resize(S * S)
 	pen.resize(S * S)
@@ -108,6 +117,8 @@ func step(budget: int) -> void:
 	var i := 0
 	for round_ in 2:                   # first the fields somebody is waiting for, then the rest
 		i = 0
+		if round_ == 1 and lazy:
+			return
 		while i < work.size() and cells < budget:
 			var f := work[i]
 			if round_ == 0 and not f.wanted:

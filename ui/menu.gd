@@ -23,6 +23,7 @@ func setup(m: Node, shared: Menu) -> void:
 		"version": L.VERSION,
 		"art": _art,
 		"in_match": func() -> bool: return main.playing,
+		"multiplayer": true,
 		"can_continue": func() -> bool: return main.held or main.stored.size() > 0,
 		"continue": main.resume_held,
 		"play_hint": "Two armies, five villages, one keep to break",
@@ -98,11 +99,13 @@ func _game_rows(_m: Menu) -> void:
 
 
 func _general_rows(_m: Menu) -> void:
-	menu.add(Row.BUTTON, "TUNING SLIDERS", func() -> void: main.show_tuning(func() -> void: menu.show_settings(main.settings_back(), 3)))
+	if main.match_:                                  # nothing that stops or changes a match with others
+		menu.items[-1].dead = true                   # RESTART
+	menu.add(Row.BUTTON, "TUNING SLIDERS", func() -> void: main.show_tuning(func() -> void: menu.show_settings(main.settings_back(), 3))).dead = main.match_ != null
 	menu.add(Row.BUTTON, "TIMES", func() -> void:
 		main.toggle_times()
 		menu.say("TIMES " + ("ON" if main.hud.times_on else "OFF")), "Frames per second and the time of one step, shown in a match.")
-	menu.add(Row.BUTTON, "ASSET SHEET", func() -> void: main.show_sheet(func() -> void: menu.show_settings(main.settings_back(), 3)), "Every picture of the game on one page")
+	menu.add(Row.BUTTON, "ASSET SHEET", func() -> void: main.show_sheet(func() -> void: menu.show_settings(main.settings_back(), 3)), "Every picture of the game on one page").dead = main.match_ != null
 
 
 func _controls() -> Array:
@@ -120,6 +123,8 @@ func _controls() -> Array:
 # ---------------------------------------------------------------- recordings and leaderboard
 
 func _check_code(text: String) -> Dictionary:
+	if main.match_:
+		return {"err": "NOT IN A MATCH WITH OTHERS"}
 	var d := Replay.read(text)
 	if d.is_empty():
 		if text == "":

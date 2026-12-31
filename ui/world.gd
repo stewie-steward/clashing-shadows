@@ -6,7 +6,6 @@ const D = preload("res://rules/data.gd")
 const Map = preload("res://rules/map.gd")
 const Figures = preload("res://ui/figures.gd")
 const Painted = preload("res://ui/painted.gd")
-const S := 160
 const MAX := 2400                         # figures, banners and buildings on the screen at once
 
 const GROUND := """
@@ -96,9 +95,15 @@ const FIGURE := """
 shader_type canvas_item;
 varying vec4 inst;
 varying vec2 local;
-void vertex() { inst = COLOR; local = UV; UV = mix(INSTANCE_CUSTOM.xy, INSTANCE_CUSTOM.zw, UV); }
+// a match with others: the pictures are there with black and with white team parts, and every side's colour is mixed in here
+uniform sampler2D bright : filter_linear_mipmap;
+uniform vec3 colours[8];
+uniform float many = 0.0;
+varying flat int who;
+void vertex() { inst = COLOR; who = int(floor(COLOR.r * 0.5)); inst.r -= 2.0 * float(who); local = UV; UV = mix(INSTANCE_CUSTOM.xy, INSTANCE_CUSTOM.zw, UV); }
 void fragment() {
 	vec4 c = texture(TEXTURE, UV);
+	if (many > 0.5) c.rgb += (texture(bright, UV).rgb - c.rgb) * colours[clamp(who, 0, 7)];
 	if (local.y < 1.0 - inst.g) {             // a building going up: scaffolding above the finished part
 		float grid = max(step(0.9, fract(local.x * 9.0)), step(0.88, fract(local.y * 9.0)));
 		c = vec4(0.75, 0.6, 0.38, c.a * grid * 0.8);
@@ -109,9 +114,14 @@ void fragment() {
 }
 """
 
+var S := 160                               # tiles along one edge of the map
 var sim: Sim
 var me := 0
 var show_all := false
+var many := false                          # a match with others: one set of pictures for each army, coloured while drawing
+var sets: Array = [0, 1]                   # the set of pictures of each side
+var bright: ImageTexture                   # the pictures with white team parts
+var names: Callable                        # the name of a side, for its keep
 var looks := [0, 0]
 var art := ""                              # set before prepare(): the picture set of the future look
 var teams := [Color.WHITE, Color.WHITE]
@@ -126,7 +136,7 @@ var markers: Array = []
 var aim := {}                              # circle of a power: x, y, r
 
 var atlas: ImageTexture
-var cell := PackedFloat32Array()           # for each side, type and frame: u0 v0 u1 v1 w h ox oy
+var cell := PackedFloat32Array()           # for each set, type and frame: u0 v0 u1 v1 w h ox oy
 var scenery: Dictionary = {}
 var ground: ColorRect
 var fog: ColorRect
@@ -216,29 +226,41 @@ func prepare(s: Sim, player: int, looks_: Array, teams_: Array) -> void:
 	me = player
 	looks = looks_
 	teams = teams_
-	var vp := SubViewport.new()
-	vp.size = Vector2i(Figures.SIZE, Figures.SIZE)
-	vp.transparent_bg = true
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	many = s.multi
+	_measure(s.S)
 	var f := Figures.new()
-	f.plan([[s.army[0], looks[0], teams[0]], [s.army[1], looks[1], teams[1]]])
 	f.land = looks[player]
 	f.art = art
-	vp.add_child(f)
-	add_child(vp)
-	for i in 2:
-		await get_tree().process_frame
-	await RenderingServer.frame_post_draw
-	var im := vp.get_texture().get_image()
-	im.resize(Figures.SIZE / 2, Figures.SIZE / 2, Image.INTERPOLATE_BILINEAR)
-	im.generate_mipmaps()
-	atlas = ImageTexture.create_from_image(im)
+	if many:                                 # both armies once with black and once with white team parts, and the own one as it is for the buttons
+		sets = s.army.duplicate()
+		var own := [s.army[player], looks[player], teams[player], true]
+		f.plan([[0, looks[player], Color.WHITE], [1, looks[player], Color.WHITE], own])
+		bright = await _shoot(f)
+		f = f.duplicate()
+		f.land = looks[player]
+		f.art = art
+		f.plan([[0, looks[player], Color.BLACK], [1, looks[player], Color.BLACK], own])
+	else:
+		sets = [0, 1]
+		bright = null
+		f.plan([[s.army[0], looks[0], teams[0]], [s.army[1], looks[1], teams[1]]])
+	atlas = await _shoot(f)
 	figs.texture = atlas
 	trees.texture = atlas
+	var fm := figs.material as ShaderMaterial
+	fm.set_shader_parameter("many", 1.0 if many else 0.0)
+	if many:
+		fm.set_shader_parameter("bright", bright)
+		var c := PackedVector3Array()
+		for k in 8:
+			var q: Color = teams[k % teams.size()]
+			c.append(Vector3(q.r, q.g, q.b))
+		fm.set_shader_parameter("colours", c)
 	var types := Sim.keys.size()
-	cell.resize(2 * types * 5 * 8)
+	var n_sets := 3 if many else 2
+	cell.resize(n_sets * types * 5 * 8)
 	cell.fill(0.0)
-	for k in 2:
+	for k in n_sets:
 		for ty in types:
 			for q in 5:
 				var key := Sim.keys[ty]
@@ -252,7 +274,7 @@ func prepare(s: Sim, player: int, looks_: Array, teams_: Array) -> void:
 			a.resize(8)
 			_put_cell(0, f.cells[key], a)
 			scenery[key] = a
-	vp.queue_free()
+	f.queue_free()
 	buf.resize(MAX * 16)
 	attach(s)
 	var ter := Image.create_from_data(S, S, false, Image.FORMAT_L8, s.map.ter)
@@ -262,16 +284,50 @@ func prepare(s: Sim, player: int, looks_: Array, teams_: Array) -> void:
 	Painted.ground(gm, art if looks[player] == 1 else "")
 	_plant()
 
+# the finished pictures as a texture
+func _shoot(f: Figures) -> ImageTexture:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(Figures.SIZE, Figures.SIZE)
+	vp.transparent_bg = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.add_child(f)
+	add_child(vp)
+	for i in 2:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var im := vp.get_texture().get_image()
+	vp.remove_child(f)
+	vp.queue_free()
+	im.resize(Figures.SIZE / 2, Figures.SIZE / 2, Image.INTERPOLATE_BILINEAR)
+	im.generate_mipmaps()
+	return ImageTexture.create_from_image(im)
+
+# grounds, fog and woods for a map of another size
+func _measure(size: int) -> void:
+	if size == S:
+		return
+	S = size
+	for q in [[ground, GROUND], [fog, FOG]]:
+		q[0].size = Vector2(S, S)
+		q[0].material.shader.code = q[1].replace("160.0", "%d.0" % S).replace("159.5", "%d.5" % (S - 1)).replace("159.0", "%d.0" % (S - 1))
+	for m in [trees, figs]:
+		m.multimesh.custom_aabb = AABB(Vector3(0, 0, -1), Vector3(S, S, 2))
+	trees.multimesh.instance_count = 4200 if S == 160 else 9000
+
+# the set of pictures for buttons and lists: the own army in its colour
+func icon_set(sd: int) -> int:
+	return 2 if many and (sd == me or sim.army[sd] == sim.army[me]) else sets[sd]
+
 func attach(s: Sim) -> void:
 	sim = s
 	lx = s.px.duplicate()
 	ly = s.py.duplicate()
-	face.resize(Sim.EMAX)
-	left.resize(Sim.EMAX)
-	stamp.resize(Sim.EMAX)
+	face.resize(s.emax)
+	left.resize(s.emax)
+	stamp.resize(s.emax)
 	left.fill(0)
 	stamp.fill(-1)
-	for i in Sim.EMAX:
+	for i in s.emax:
 		face[i] = 1.0 if s.side[i] == 0 else -1.0
 	fx.clear()
 	dead.clear()
@@ -312,8 +368,9 @@ func _put(b: PackedFloat32Array, n: int, a: PackedFloat32Array, at: int, x: floa
 	b[n + 15] = a[at + 3]
 
 func _plant() -> void:                       # woods, rocks and houses never change: one buffer for the whole match
+	var room := trees.multimesh.instance_count
 	var b := PackedFloat32Array()
-	b.resize(4200 * 16)
+	b.resize(room * 16)
 	var n := 0
 	var r := RandomNumberGenerator.new()
 	r.seed = 11
@@ -330,7 +387,7 @@ func _plant() -> void:                       # woods, rocks and houses never cha
 			things.append([v[1] + q[1], v[0] + q[0], "house%d" % q[2], 1.0])
 	things.sort_custom(func(p: Array, q: Array) -> bool: return p[0] < q[0])
 	for q in things:
-		if n >= 4200:
+		if n >= room:
 			break
 		_put(b, n * 16, scenery[q[2]], 0, q[1], q[0], 1.0 if r.randf() < 0.5 else -1.0, 0.0, 1.0, 0.0, 1.0, q[3])
 		n += 1
@@ -423,10 +480,11 @@ func _figures() -> void:
 			break
 		var ty := s.type[i]
 		var sd := s.side[i]
-		var base := (sd * types + ty) * 40
+		var base: int = (sets[sd] * types + ty) * 40
+		var ink := 2.0 * sd if many else 0.0
 		if i >= Sim.UMAX:
 			var y := s.py[i]
-			var white := 0.35 if s.t - s.lasthurt[i] < 2 else 0.0
+			var white := (0.35 if s.t - s.lasthurt[i] < 2 else 0.0) + ink
 			_put(b, n, cell, base, s.px[i], y, 1.0, white, maxf(0.12, s.done[i]), 0.0 if visible_(i) else 0.35, 0.55 if s.done[i] < 1.0 and not s.started[i] else 1.0)
 			n += 16
 			continue
@@ -440,7 +498,7 @@ func _figures() -> void:
 		var total := Sim.t_figs[ty]
 		var alive := total if total == 1 else mini(total, int(s.hp[i] / Sim.t_hp[ty] * total - 0.0001) + 1)
 		var spots: Array = SPOTS[total]
-		var white := 0.4 if s.t - s.lasthurt[i] < 2 else 0.0
+		var white := (0.4 if s.t - s.lasthurt[i] < 2 else 0.0) + ink
 		var hit := s.t - s.lasthit[i] < 5
 		var moving := s.mode[i] == 1 and (absf(s.vx[i]) + absf(s.vy[i])) > 0.004
 		if role == 3:
@@ -464,7 +522,7 @@ func _figures() -> void:
 			_put(b, n, cell, base + f * 8, p.x + o[0] * face[i] + push, p.y + o[1], face[i], white, 1.0, 0.0, 1.0)
 			n += 16
 		if total > 1:                                # the banner stands above the heads: the sign says what they are
-			_put(b, n, cell, base + 32, p.x - 0.2 * flag, p.y - 0.62, 1.0, 0.0, 1.0, 0.0, 1.0, flag)
+			_put(b, n, cell, base + 32, p.x - 0.2 * flag, p.y - 0.62, 1.0, ink, 1.0, 0.0, 1.0, flag)
 			n += 16
 	count = n / 16
 	figs.multimesh.buffer = b
@@ -497,7 +555,7 @@ func _draw_under() -> void:
 				c.draw_dashed_line(Vector2(sim.px[i], sim.py[i]), Vector2(sim.hx[i], sim.hy[i]), Color(L.C.accent, 0.8), 0.08, 0.5)
 				c.draw_circle(Vector2(sim.hx[i], sim.hy[i]), 0.25, L.C.accent)
 		else:
-			_ring(c, at(i), Sim.t_rad[sim.type[i]] + 0.35, L.C.ok if sim.side[i] == me else L.C.danger)
+			_ring(c, at(i), Sim.t_rad[sim.type[i]] + 0.35, L.C.ok if sim.side[i] == me else teams[sim.side[i]] if many else L.C.danger)
 	if hover >= 0 and hover < Sim.UMAX and sim.alive[hover] == 1 and not selected.has(hover):
 		_ring(c, at(hover), Sim.t_rad[sim.type[hover]] + 0.35, Color(1, 1, 1, 0.5))
 	for i in sim.n_units:                         # shadows of the flyers
@@ -550,7 +608,7 @@ func _draw_over() -> void:
 	if ghost.size():
 		var z: int = Sim.ty_def[ghost.type].size
 		var a: float = (sim.army[me])
-		var at_ := ((me * Sim.keys.size() + int(ghost.type)) * 40)
+		var at_ := ((icon_set(me) * Sim.keys.size() + int(ghost.type)) * 40)
 		var col: Color = L.C.ok if ghost.ok else L.C.danger
 		c.draw_rect(Rect2(ghost.x, ghost.y, z, z), Color(col, 0.28))
 		c.draw_rect(Rect2(ghost.x, ghost.y, z, z), col, false, 0.1)
@@ -603,7 +661,7 @@ func _event(e: Array) -> void:
 				for k in 7:
 					fx.append(["blast", clock + k * 0.13, 0.9, e[3] + (k * 37 % 11 / 5.5 - 1.0) * z, e[4] + (k * 23 % 7 / 3.5 - 1.0) * z, 1.6, "shell", e[2]])
 			else:
-				var base: int = (e[2] * Sim.keys.size() + int(e[5])) * 40
+				var base: int = (sets[e[2]] * Sim.keys.size() + int(e[5])) * 40
 				var total := Sim.t_figs[e[5]]
 				for q in mini(maxi(1, left[e[1]]), total):
 					var o: Array = SPOTS[total][q]

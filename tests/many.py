@@ -1,11 +1,11 @@
 # Matches between two computer generals on all cores: python tests/many.py <matches> <army> <army> [level level [opening opening [first seed]]]
 # All nine pairs of openings:  python tests/many.py pairs <matches for each pair> <army> <army> [first seed]
 # Every seed is played with both armies on both sides of the map, so that the place cannot decide.
-import collections, os, subprocess, sys
+import collections, os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-godot = os.path.join(here, "..", "..", "tools", "godot", "Godot_v4.8-stable_win64_console.exe")
+godot = os.environ.get("GODOT") or shutil.which("godot") or "godot"
 
 def run(job):
     r = subprocess.run([godot, "--headless", "--path", here, "--script", "res://tests/run.gd", "--"] + [str(x) for x in job], capture_output=True, text=True, encoding="utf-8", errors="replace")

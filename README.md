@@ -25,6 +25,11 @@ Start on the strength "Training" to learn the game: there the enemy only builds 
 
 The menu has a leaderboard and replay codes; `?demo` shows every picture of the game.
 
+## Multiplayer
+Two to eight players on a play hub, in teams, with computer players on any side (easy, normal, hard), for example two friends against two computers. Everybody picks an army and has a colour of their own. With three or more players the map is a ring of equal pieces of land, and allies start next to each other and share what they see.
+
+A player whose keep falls is out, and everything they had is gone. The last team wins, or the team that holds more than half of the villages for ten minutes in total. The more players, the fewer places for squads each one has. Nothing pauses, and leaving means giving up.
+
 ## Build
 Open the folder with Godot 4.8 (standard edition). Rules are in `rules/`, the computer player in `bot/`, everything you see is in `ui/`, tests are in `tests/`.
 

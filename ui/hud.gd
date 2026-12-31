@@ -46,6 +46,7 @@ var rate := 0.0
 var rate_from := [0, 0.0]
 var goals := [false, false, false, false, false]
 var watch := false
+var match_: Node                            # a match with others (ui/match.gd), else null
 var box_from := Vector2(-1, -1)             # the choosing box starts here
 
 func setup(s: Sim, player: int, w: Node2D, looks_: Array, teams_: Array) -> void:
@@ -67,10 +68,11 @@ func setup(s: Sim, player: int, w: Node2D, looks_: Array, teams_: Array) -> void
 	paint_map()
 
 func paint_map() -> void:                    # the ground of the small map, in the colours of the theme
-	base_im = Image.create(160, 160, false, Image.FORMAT_RGB8)
+	var z := sim.S
+	base_im = Image.create(z, z, false, Image.FORMAT_RGB8)
 	var col := [Color("55703a"), Color("2a4026"), Color("5e6066"), Color("2a6a94"), Color("9a865c"), Color("7e9440"), Color("b98a55")] if looks[me] == 0 else [Color("2a444a"), Color("162a33"), Color("3b4754"), Color("1c86b4"), Color("4d5a66"), Color("2a7a70"), Color("7c8a96")]
-	for c in 160 * 160:
-		base_im.set_pixel(c % 160, c / 160, col[sim.map.ter[c]])
+	for c in z * z:
+		base_im.set_pixel(c % z, c / z, col[sim.map.ter[c]])
 	map_tex = null
 
 func say(s: String, col: Color = L.C.text) -> void:
@@ -88,7 +90,7 @@ func covers(p: Vector2) -> bool:
 		return true
 	if p.y > h - 150 * u and p.x > map_rect.end.x and p.x < map_rect.end.x + 32 * u + panel_w() and sel.size() > 0:
 		return true
-	if watch and speed_rect.has_point(p):
+	if watch and match_ == null and speed_rect.has_point(p):
 		return true
 	var t := read_u()
 	return help and now < help_until and Rect2((help_x() - 12) * t, 54 * t, 430 * t, help_h + 10 * t).has_point(p)
@@ -219,11 +221,15 @@ func _draw() -> void:
 	if sim == null:
 		return
 	begin()
+	if match_:
+		_keep_names()
 	if box_from.x >= 0.0 and box_from.distance_to(box_to) > 7.0 * u:
 		var r := Rect2(box_from, Vector2.ZERO).expand(box_to)
 		draw_rect(r, Color(L.C.ok, 0.12))
 		draw_rect(r, L.C.ok, false, 1.5 * u)
 	_top()
+	if match_:
+		_players()
 	_minimap()
 	if sel.size():
 		_selection()
@@ -231,7 +237,7 @@ func _draw() -> void:
 	_notices()
 	if help and now < help_until and not watch:
 		_help()
-	if watch:
+	if watch and match_ == null:
 		_replay_bar()
 	if times_on or fps_on:
 		text(Vector2(size.x - 14 * u, 64 * u), "%d frames a second   step %.2f ms, worst %.1f ms   figures %d" % [Engine.get_frames_per_second(), step_ms, step_worst, world.count], 15, L.C.ok, 2)
@@ -263,19 +269,21 @@ func _top() -> void:
 	if not compact:
 		show.call(x, "A MINUTE", "+%d" % int(rate), L.C.koku.lightened(0.3), "What came in during the last seconds, for one minute.")
 		x += 155 * u
-	show.call(x, "PLACES", "%d / %d" % [sim.pop[me], D.POP], L.C.danger if sim.pop[me] >= D.POP else L.C.text, "Every squad takes one to four places.")
+	show.call(x, "PLACES", "%d / %d" % [sim.pop[me], sim.places], L.C.danger if sim.pop[me] >= sim.places else L.C.text, "Every squad takes one to four places.")
 	x += (126 if compact else 150) * u
 	show.call(x, "FIRE", "%+d" % sim.fire[me], L.C.danger if sim.fire[me] < 0 else L.C.fire, "Fire made minus fire needed. Below zero everything trains at half speed and turrets are slower. Build a %s." % L.text(sim.army[me], "kiln", looks[me]))
 	x += (74 if compact else 105) * u
 	show.call(x, "HONOUR", "%d" % int(sim.honour[me]), L.C.honour, "For everything you destroy, and half for what you lose. From %d on you can use: %s." % [int(D.HONOUR_POINT), L.ARMY[sim.army[me]].power[looks[me]]])
 	x += (110 if compact else 140) * u
+	if match_:
+		_mandate(x, compact, show)
 	# villages and the mandate
-	for v in sim.vil_owner.size():
+	for v in sim.vil_owner.size() if match_ == null else 0:
 		var o := sim.vil_owner[v]
 		draw_circle(Vector2(x + 8 * u + v * 22 * u, 21 * u), 8 * u, teams[o] if o >= 0 else Color(1, 1, 1, 0.25))
-	hint(Rect2(x, 0, 112 * u, 42 * u), "The five villages. Each pays %d koku a minute. Stand in one with a squad for %d seconds to take it." % [int(D.VILLAGE_PER_MIN), int(D.VILLAGE_TAKE)])
+	if match_ == null: hint(Rect2(x, 0, 112 * u, 42 * u), "The five villages. Each pays %d koku a minute. Stand in one with a squad for %d seconds to take it." % [int(D.VILLAGE_PER_MIN), int(D.VILLAGE_TAKE)])
 	x += 122 * u
-	for k in 2:
+	for k in 2 if match_ == null else 0:
 		var f: float = sim.mandate[k] / (D.MANDATE_SEC * 20.0)
 		draw_rect(Rect2(x, (11 + k * 12) * u, (80 if compact else 120) * u, 8 * u), Color(1, 1, 1, 0.12))
 		draw_rect(Rect2(x, (11 + k * 12) * u, (80 if compact else 120) * u * f, 8 * u), teams[k])
@@ -285,21 +293,75 @@ func _top() -> void:
 				held_now += 1
 		if held_now >= 3 or sim.mandate[k] > 0:
 			text(Vector2(x + (86 if compact else 126) * u, (19 + k * 17) * u), L.clock(int(D.MANDATE_SEC * 20) - sim.mandate[k]), 13, teams[k].lightened(0.35) if held_now >= 3 else L.C.muted, 0, held_now >= 3)
-	hint(Rect2(x, 0, 120 * u, 42 * u), "The mandate: whoever holds three villages for ten minutes in total wins. Left: %s for you, %s for the enemy." % [L.clock(int(D.MANDATE_SEC * 20) - sim.mandate[me]), L.clock(int(D.MANDATE_SEC * 20) - sim.mandate[1 - me])])
+	if match_ == null: hint(Rect2(x, 0, 120 * u, 42 * u), "The mandate: whoever holds three villages for ten minutes in total wins. Left: %s for you, %s for the enemy." % [L.clock(int(D.MANDATE_SEC * 20) - sim.mandate[me]), L.clock(int(D.MANDATE_SEC * 20) - sim.mandate[1 - me])])
 	text(Vector2(size.x - (124 if touch else 128) * u, y), L.clock(sim.t) + ("" if speed == 1.0 else "  x" + String.num(speed, 2)), 18, L.C.text, 2, true)
 	var mr := Rect2(size.x - 112 * u, 2 * u, 104 * u, 45 * u) if touch else Rect2(size.x - 112 * u, 6 * u, 98 * u, 30 * u)
 	if button(mr, "MENU" if touch else "Menu  Esc", L.C.line, 16 if touch else 14):
 		command.emit("menu", 0)
 	u = was
 
+# a match with others: the villages of the own team, and how long each team still has to hold them
+func _mandate(x: float, compact: bool, show: Callable) -> void:
+	var tm := sim.team[me]
+	var held := sim.held(tm)
+	show.call(x, "VILLAGES", "%d / %d" % [held, sim.need], L.C.ok if held >= sim.need else L.C.text, "%d villages on this map. The team that holds %d of them for ten minutes in total wins. Each pays %d koku a minute. Stand in one with a squad for %d seconds to take it." % [sim.vil_owner.size(), sim.need, int(D.VILLAGE_PER_MIN), int(D.VILLAGE_TAKE)])
+	x += (134 if compact else 160) * u
+	var best := -1                              # the hostile team that is closest to it
+	for k in sim.teams:
+		if k != tm and sim.mandate[k] > 0 and (best < 0 or sim.mandate[k] > sim.mandate[best]):
+			best = k
+	var y := 20.0
+	for k: int in [tm, best]:
+		if k >= 0 and sim.mandate[k] > 0:
+			var left := L.clock(int(D.MANDATE_SEC * 20) - sim.mandate[k])
+			text(Vector2(x, y * u), left, 13, teams[sim.firsts[k]].lightened(0.3), 0, sim.held(k) >= sim.need)
+			y += 16.0
+
+# who plays, by teams: colour, name, and who is out or away
+func _players() -> void:
+	var was := u
+	u = read_u()
+	var row := (15.0 if touch else 18.0) * u
+	var w := (132.0 if touch else 190.0) * u
+	var y := (54.0 if touch else 50.0) * u
+	var x := size.x - w - 8 * u
+	var h := row * sim.sides + 5 * u * (sim.teams - 1) + 8 * u
+	box(Rect2(x, y, w, h), Color(L.C.bg2, 0.72), Color(L.C.line, 0.3), 6.0, 1.0)
+	y += 4 * u
+	for tm in sim.teams:
+		for k in sim.sides:
+			if sim.team[k] != tm:
+				continue
+			var state: String = match_.state_of(k)
+			var gone := sim.out[k] > 0
+			draw_rect(Rect2(x + 6 * u, y + row * 0.22, 10 * u, row * 0.56), Color(teams[k], 0.3 if gone else 1.0))
+			text(Vector2(x + 21 * u, y + row * 0.76), match_.name_of(k), 12.5 if touch else 14.0, L.C.muted if gone else L.C.accent if k == me else L.C.text, 0, k == me)
+			if state != "":
+				text(Vector2(x + w - 5 * u, y + row * 0.74), state, 11, L.C.danger if gone or state == "AWAY" else L.C.muted, 2)
+			y += row
+		y += 5 * u
+	u = was
+
+# whose keep it is, above every keep in sight
+func _keep_names() -> void:
+	for k in sim.sides:
+		var b := sim.keep[k]
+		if b < 0 or sim.alive[b] != 1 or not (sim.known[me][b] or world.show_all):
+			continue
+		var p: Vector2 = world.to_screen(Vector2(sim.px[b], sim.py[b] - 5.6))
+		if p.x < -100 or p.y < 0 or p.x > size.x + 100 or p.y > size.y:
+			continue
+		text(p + Vector2.ONE * 1.5 * u, match_.name_of(k), 17, Color(0, 0, 0, 0.8), 1, true)
+		text(p, match_.name_of(k), 17, teams[k].lightened(0.25), 1, true)
+
 func _minimap() -> void:
 	var z := (150 if touch else 216) * u
 	map_rect = Rect2(12 * u, size.y - z - 12 * u, z, z)
 	box(map_rect.grow(6 * u), L.C.bg2, Color(L.C.line, 0.7), 8.0)
-	if map_tex == null or Engine.get_frames_drawn() % 12 == 0:
+	if map_tex == null or Engine.get_frames_drawn() % (12 if match_ == null or sim.t < 100 else 30) == 0:
 		_paint_map()
 	draw_texture_rect(map_tex, map_rect, false)
-	var f := z / 160.0
+	var f := z / sim.S
 	var v: Vector2 = world.view / world.zoom
 	var r := Rect2(map_rect.position + (world.cam - v * 0.5) * f, v * f).intersection(map_rect)
 	draw_rect(r, Color(1, 1, 1, 0.9), false, 1.5 * u)
@@ -312,16 +374,17 @@ func _minimap() -> void:
 		drag = "map"
 		look_at.emit((mouse - map_rect.position) / f)
 	elif drag == "map" and held:
-		look_at.emit(((mouse - map_rect.position) / f).clamp(Vector2.ZERO, Vector2(160, 160)))
+		look_at.emit(((mouse - map_rect.position) / f).clamp(Vector2.ZERO, Vector2(sim.S, sim.S)))
 
 func _paint_map() -> void:
 	map_im = base_im.duplicate()
 	var sn: PackedInt32Array = sim.seen[me]
 	var lit := sim.t / 10
 	if not world.show_all:
-		for y in range(0, 160, 2):                 # fog in blocks of 2 x 2
-			for x in range(0, 160, 2):
-				var s := sn[y * 160 + x]
+		var z := sim.S
+		for y in range(0, z, 2):                   # fog in blocks of 2 x 2
+			for x in range(0, z, 2):
+				var s := sn[y * z + x]
 				if s == 0:
 					map_im.fill_rect(Rect2i(x, y, 2, 2), Color(0.01, 0.04, 0.05))
 				elif s < lit:
@@ -348,7 +411,7 @@ func _paint_map() -> void:
 
 func icon(ty: int, sd: int, r: Rect2, f := 0) -> void:             # a figure from the atlas, fitted into a square
 	var a: PackedFloat32Array = world.cell
-	var i := ((sd * Sim.keys.size() + ty) * 5 + f) * 8
+	var i: int = ((world.icon_set(sd) * Sim.keys.size() + ty) * 5 + f) * 8
 	var w := a[i + 4]
 	var h := a[i + 5]
 	var k := minf(r.size.x / w, r.size.y / h)
@@ -365,7 +428,7 @@ func _selection() -> void:
 	if sel.size() == 1 or i >= Sim.UMAX:
 		icon(ty, sim.side[i], Rect2(r.position + Vector2(10, 14) * u, Vector2(100, 106) * u))
 		var p := r.position + Vector2(124, 30) * u
-		text(p, name_of(ty, sim.side[i]) + ("  (%d chosen)" % sel.size() if sel.size() > 1 else ""), 21, teams[sim.side[i]].lightened(0.35), 0, true)
+		text(p, name_of(ty, sim.side[i]) + ("  (%d chosen)" % sel.size() if sel.size() > 1 else "") + ("  %s, %s" % [match_.name_of(sim.side[i]), "enemy" if sim.foes(sim.side[i], me) else "ally"] if match_ and sim.side[i] != me else ""), 21, teams[sim.side[i]].lightened(0.35), 0, true)
 		text(p + Vector2(0, 24 * u), "Health %d / %d" % [ceili(sim.hp[i]), int(Sim.t_hp[ty])], 15, L.C.text)
 		if i >= Sim.UMAX:
 			if sim.done[i] < 1.0:
@@ -385,7 +448,7 @@ func _selection() -> void:
 					para(p + Vector2(0, 34 * u), L.about(sim.army[me], Sim.keys[ty]), 15, L.C.muted, w - 140 * u)
 				elif sim.fire[me] < 0:
 					text(p + Vector2(0, 104 * u), "Half speed: not enough fire", 14, L.C.danger)
-				elif sim.pop[me] + Sim.t_pop[q[0]] > D.POP:
+				elif sim.pop[me] + Sim.t_pop[q[0]] > sim.places or sim.count[me] >= sim.most:
 					text(p + Vector2(0, 104 * u), "Waiting: all places are taken", 14, L.C.danger)
 		else:
 			para(p + Vector2(0, 34 * u), L.about(sim.army[sim.side[i]], Sim.keys[ty]), 15, L.C.muted, w - 140 * u)
@@ -529,7 +592,7 @@ func _help() -> void:
 		"Build a %s." % L.text(a, "dojo", looks[me]),
 		"Train squads and more porters (6 for each storehouse).",
 		"Send a squad into a village (white dot on the map).",
-		"Destroy the enemy's %s, or hold three villages for ten minutes." % L.text(sim.army[1 - me], "keep", looks[1 - me]),
+		"Destroy the enemy's %s, or hold three villages for ten minutes." % L.text(sim.army[1 - me], "keep", looks[1 - me]) if match_ == null else "Destroy the keeps of the others, or hold %d villages as a team for ten minutes." % sim.need,
 	]
 	var y := r.position.y + 42 * u
 	for k in steps.size():

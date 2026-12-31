@@ -9,7 +9,7 @@ const U := 104.0                          # pixels per tile while drawing, half 
 const SIZE := 4096
 const INK := Color("0a0d12")
 
-var sides: Array = []                      # [army, look, team colour] for both sides
+var sides: Array = []                      # [army, look, team colour] for each set of pictures, a fourth entry: only the standing figures
 var cells: Dictionary = {}                 # name -> [Rect2 in pixels, origin in pixels]
 var todo: Array = []
 var o := Vector2.ZERO
@@ -33,11 +33,13 @@ func plan(s: Array) -> void:
 	sides = s
 	todo.clear()
 	cells.clear()
-	for k in 2:
+	for k in s.size():
 		var units: Array = ["porter", "builder"] + D.ARMIES[s[k][0]].units
 		for key in units:
-			for f in 4:
+			for f in 4 if s[k].size() < 4 else 1:
 				todo.append(["%d %s %d" % [k, key, f], k, key, f, unit_cell(key)])
+			if s[k].size() > 3:
+				continue
 			todo.append(["%d %s flag" % [k, key], k, key, -1, [0.9, 1.7, 0.2, 1.6]])
 		for key in D.BUILDINGS:
 			var z: float = D.BUILDINGS[key].size

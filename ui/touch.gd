@@ -149,7 +149,7 @@ func up(i: int) -> void:
 			else:
 				pointer = Vector2(-1, -1)
 		"map":
-			var at: Vector2 = (p - main.hud.map_rect.position) / main.hud.map_rect.size.x * 160.0
+			var at: Vector2 = (p - main.hud.map_rect.position) / main.hud.map_rect.size.x * main.sim.S
 			main.hud.held = false
 			pointer = Vector2(-1, -1)
 			if main.hud.map_rect.has_point(p):
