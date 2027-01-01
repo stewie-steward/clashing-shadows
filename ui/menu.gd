@@ -45,6 +45,9 @@ func setup(m: Node, shared: Menu) -> void:
 		"audio": true,
 		"music": false,
 		"wipe": main.wipe,
+		"cloud": {"id": "clashing-shadows", "slots": main.cloud_slots, "busy": func() -> bool: return main.playing or main.held,
+			"reload": main.cloud_reload, "score": func(e: Dictionary) -> Dictionary: return {} if e.get("tuned", false) else {"filters": {"army": str(e.get("army", "")), "difficulty": str(e.get("diff", ""))}},
+			"filters": [["army", "ARMY"], ["difficulty", "STRENGTH"]]},
 	}
 
 

@@ -3,6 +3,9 @@ extends RefCounted
 ## Entry: {id, name, score, t, diff, code, v (rules version), won, plus what the game adds}
 const MAX := 20
 
+signal added(entry: Dictionary)          ## the play server sends it to the shared leaderboard
+static var account := ""                 ## signed in on the play server: its name is the player's
+
 var file := "user://board.json"
 var keep := true
 var list: Array = []
@@ -25,6 +28,8 @@ func add(entry: Dictionary) -> void:
 	if list.size() > MAX:
 		list.resize(MAX)
 	save()
+	if keep:
+		added.emit(entry)
 
 
 func save() -> void:
@@ -43,6 +48,8 @@ func wipe() -> void:
 
 ## the player's name: the shared identity of the family on the web, else "PLAYER"
 static func player_name() -> String:
+	if account != "":
+		return account
 	if OS.has_feature("web"):
 		var s := str(JavaScriptBridge.eval("(function(){try{var v=localStorage.getItem('play.identity')||'';try{v=JSON.parse(v).name||''}catch(e){}return String(v)}catch(e){return ''}})()"))
 		if s.strip_edges() != "":

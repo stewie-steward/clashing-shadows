@@ -5,6 +5,7 @@ const S := preload("style.gd")
 const Row := preload("row.gd")
 const Prefs := preload("prefs.gd")
 const Board := preload("board.gd")
+const Cloud := preload("cloud.gd")
 const TABS: Array[String] = ["GAME", "CONTROLS", "REPLAY", "GENERAL", "AUDIO", "VIDEO"]
 const HUB_PAGE := "https://github.com/stewie-steward/play-server"      # where HOST leads when the game does not run on a play hub
 signal prefs_changed
@@ -12,6 +13,8 @@ signal prefs_changed
 var game := {}
 var prefs := Prefs.new()
 var board := Board.new()
+var cloud := Cloud.new()                  ## account, shared leaderboard, savegames on the play server
+var _extras: Array[Node] = []
 var page := ""
 var tab := 0
 var items: Array[Row] = []
@@ -59,11 +62,18 @@ func _ready() -> void:
 	layer.add_child(_fps)
 	add_child(layer)
 	board.load_file()
+	cloud.menu = self
+	add_child(cloud)
+	board.added.connect(cloud.scored)
+	cloud.changed.connect(func() -> void:
+		if page == "main":
+			show_main(maxi(0, items.find(get_viewport().gui_get_focus_owner()))))
 	visible = false
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.__hub=0;fetch('../api/games',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{window.__hub=j?1:2}).catch(()=>{window.__hub=2})", true)
 	else:
 		_hub = 2
+		cloud.start.call_deferred()
 
 
 func apply_prefs() -> void:
@@ -81,6 +91,8 @@ func _process(_dt: float) -> void:
 		var h: Variant = JavaScriptBridge.eval("window.__hub", true)
 		if h != null and int(h) > 0:
 			_hub = int(h)
+			if _hub == 1:
+				cloud.start()
 			if page == "main" and bool(_ask("multiplayer", false)):
 				show_main(maxi(0, items.find(get_viewport().gui_get_focus_owner())))
 	if _fps.visible:
@@ -109,6 +121,9 @@ func open(name_: String, title: String, back: Callable, o := {}) -> void:
 		i.get_parent().remove_child(i)
 		i.queue_free()
 	items.clear()
+	for n in _extras:
+		n.queue_free()
+	_extras.clear()
 	page = name_
 	_title = title
 	_back = back
@@ -253,6 +268,15 @@ func label(text: String, role := S.TEXT) -> Row:
 	return i
 
 
+## a picture of a page that is no line of it; it goes with the page
+func extra(n: Control, r: Rect2) -> void:
+	n.position = r.position
+	n.size = r.size
+	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_extras.append(n)
+	add_child(n)
+
+
 ## links the controls in a ring and puts the focus on one of them
 func ready_page(focus := 0) -> void:
 	link()
@@ -352,18 +376,28 @@ func show_main(focus := 0) -> void:
 	if multi:                                    # together: on a play hub both lead into its lobby, elsewhere HOST shows how to get a hub
 		add_at(Row.BUTTON, "JOIN", _to_hub.bind("#join"), 0, half, false, "Join friends with their code" if _hub == 1 else "Joining works on a play hub").dead = _hub != 1
 		add_at(Row.BUTTON, "HOST", _to_hub.bind("?host="), half + 10.0, half, true, "Open a room for friends" if _hub == 1 else "How to run a play hub for you and your friends")
-	add(Row.BUTTON, "LEADERBOARD", func() -> void: show_board(), "", S.OK)
+	if cloud.available:
+		add_at(Row.BUTTON, "LEADERBOARD", func() -> void: show_board(), 0, half, false, "", S.OK)
+		add_at(Row.BUTTON, cloud.label_text(), func() -> void: cloud.show_account(show_main), half + 10.0, half, true, "Your account on the play hub", S.INFO)
+	else:
+		add(Row.BUTTON, "LEADERBOARD", func() -> void: show_board(), "", S.OK)
 	var at := items.size()
 	var settings := func() -> void: show_settings(show_main.bind(at), 0)
 	if OS.has_feature("web"):
 		add(Row.BUTTON, "SETTINGS", settings)
 	elif multi and big():                        # six lines do not fit on a small screen
 		add_at(Row.BUTTON, "SETTINGS", settings, 0, half, false)
-		add_at(Row.BUTTON, "QUIT", get_tree().quit, half + 10.0, half, true, "", S.DANGER)
+		add_at(Row.BUTTON, "QUIT", _quit, half + 10.0, half, true, "", S.DANGER)
 	else:
 		add(Row.BUTTON, "SETTINGS", settings)
-		add(Row.BUTTON, "QUIT", get_tree().quit, "", S.DANGER)
+		add(Row.BUTTON, "QUIT", _quit, "", S.DANGER)
 	ready_page(focus)
+	cloud.on_main.call_deferred()
+
+
+func _quit() -> void:
+	await cloud.flush()
+	get_tree().quit()
 
 
 func _to_hub(how: String) -> void:
@@ -447,9 +481,13 @@ func show_pause(focus := 0) -> void:
 	ready_page(focus)
 
 
-func show_board() -> void:
+func show_board(load_all := true) -> void:
 	var wide := 1640.0
 	open("board", "LEADERBOARD", show_main.bind(2), {"area": Rect2(140, 236, wide, footer_y() - 250), "title_at": Vector2(136, 170), "tip_at": Vector2(140, 214)})
+	if cloud.board_tabs(show_board):
+		if load_all:
+			cloud.board_page(show_board, fixed(Row.BUTTON, "BACK", show_main.bind(2), Rect2(140, footer_y(), 420, row_height())))
+		return
 	if board.list.is_empty():
 		label(str(game.get("empty_board", "NO ENTRY YET.")), S.MUTED)
 	var n := 0
@@ -536,6 +574,7 @@ func _general_tab(back_to: Callable) -> void:
 			board.wipe()
 			if game.has("wipe"):
 				game["wipe"].call()
+			cloud.wipe()
 			show_settings(back_to)
 			say("DELETED"), func() -> void: show_settings(back_to)), "", S.DANGER)
 
@@ -623,6 +662,8 @@ func _draw() -> void:
 		S.text(self, Vector2(136, 396), "VERSION %s" % game.get("version", ""), 26, S.MUTED)
 	elif _title != "":
 		S.text(self, _title_at, _title, 72, S.TEXT, 1 if _title_at.x == 960.0 else 0)
+	if page == "end" and cloud.line != "":
+		S.text(self, Vector2(960, 40), cloud.line, 30, S.ACCENT, 1)
 	if note != "":
 		S.text(self, Vector2(1780, 100), note, 32, S.OK if note_good else S.DANGER, 2)
 	for i in items:

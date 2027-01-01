@@ -187,6 +187,21 @@ func autosave() -> void:
 		if f:
 			f.store_string(Replay.write(sim, match_seed, {"colors": [opt.color, opt.foe_color], "level": opt.level}))
 
+# the running match as the play server keeps it
+func cloud_slots() -> Dictionary:
+	return {"run": {
+		"read": func() -> PackedByteArray: return FileAccess.get_file_as_bytes(run_file) if FileAccess.file_exists(run_file) else PackedByteArray(),
+		"write": func(b: PackedByteArray) -> void:
+			if b.is_empty():
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(run_file))
+			else:
+				var f := FileAccess.open(run_file, FileAccess.WRITE)
+				if f:
+					f.store_buffer(b)}}
+
+func cloud_reload() -> void:
+	stored = Replay.read(FileAccess.get_file_as_string(run_file)) if FileAccess.file_exists(run_file) else {}
+
 func drop_save() -> void:
 	stored = {}
 	if keep and FileAccess.file_exists(run_file):
@@ -285,6 +300,7 @@ func resume() -> void:
 # the main menu keeps a running match: CONTINUE leads back to it
 func to_main() -> void:
 	if playing and sim.winner < 0 and film.is_empty():
+		autosave()
 		held = true
 		paused = true
 		menu.show_main(1)
@@ -682,7 +698,10 @@ func _match_page() -> void:                    # waiting, catching up, connectio
 			title = "WAITING FOR THE OTHERS"
 			text = "%s still loading." % (", ".join(l) + (" is" if l.size() == 1 else " are")) if l.size() else "All are here."
 		"lost":
-			if clock - _lost_at > 1.5:
+			if net.updating:
+				title = "SERVER IS UPDATING"
+				text = "The match continues in a moment."
+			elif clock - _lost_at > 1.5:
 				title = "CONNECTION LOST"
 				text = "Trying again. The others play on."
 		"failed":

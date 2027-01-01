@@ -32,6 +32,7 @@ var st := {}                            ## match.state: seed, options, players [
 var you := -1                           ## own slot, -1 = watching
 var online: Array[bool] = []            ## per slot; computer seats are always there
 var desync := false                     ## the programs no longer agree
+var updating := false                   ## the server restarts and keeps the match: say that instead of "connection lost"
 var rtt := 0                            ## ms to the server and back
 var ticks := 0                          ## ticks played since the start of the match
 
@@ -168,6 +169,7 @@ func _receive(m: Dictionary) -> void:
 	match str(m.get("type")):
 		"welcome":
 			_known = true
+			updating = false
 			_tries = 0
 			_me["pid"] = m.pid
 			_me["name"] = m.name
@@ -203,6 +205,8 @@ func _receive(m: Dictionary) -> void:
 			if not desync:
 				desync = true
 				changed.emit()
+		"server.shutdown":
+			updating = bool(m.get("resume", false))
 		"pong":
 			rtt = Time.get_ticks_msec() - int(m.t)
 		"error":
