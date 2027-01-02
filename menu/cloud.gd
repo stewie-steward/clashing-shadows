@@ -7,8 +7,8 @@ extends Node
 ##
 ## A game takes part with `game.cloud`:
 ##   id      its folder on the hub ("cool-smash")
-##   slots   func() -> {slot: {read: func() -> PackedByteArray, write: func(bytes), merge?: func(mine, theirs) -> bytes}}
-##           (empty bytes: no save)
+##   slots   func() -> {slot: {read: func() -> PackedByteArray, write: func(bytes), merge?: func(mine, theirs) -> bytes,
+##           time?: func() -> int}}  (empty bytes: no save; time: when it was saved, unix seconds)
 ##   busy    func() -> bool: a match runs or waits, a save from elsewhere must not be applied now
 ##   reload  func(): read the save files again
 ##   score   func(entry) -> {filters, detail, run?}, or {} for a game that does not count
@@ -101,17 +101,18 @@ func start() -> void:
 
 func check() -> void:
 	var r := await request("GET", "/api/me")
-	if r.status != 200:
+	if r.status != 200 or not r.body.get("enabled") is bool:      # also a proxy's or a hotel's page: keep the login
 		if available:
 			status = "THE SERVER CANNOT BE REACHED"
 			_timer.start()
 		return
-	available = bool(r.body.get("enabled", false))
+	available = r.body.enabled
+	if not available:
+		changed.emit()
+		return
 	var a: Variant = r.body.get("account")
 	_signed(str(a.name) if a is Dictionary else "")
 	changed.emit()
-	if not available:
-		return
 	_timer.start()
 	if _wanted != "":
 		_watch_asked()
@@ -213,14 +214,17 @@ func _in_match() -> bool:
 	return bool(c.busy.call()) if c.has("busy") else false
 
 
-func _note(slot: String, rev: int, data: PackedByteArray) -> void:
-	_mine().slots[slot] = {"rev": rev, "hash": _hash(data)}
+func _note(slot: String, rev: int, data: PackedByteArray, at := 0) -> void:
+	_mine().slots[slot] = {"rev": rev, "hash": _hash(data), "at": at}
 	_keep()
 
 
 func _put(slot: String, data: PackedByteArray, rev: int) -> String:
 	var who := name_
 	var body := {"data": null if data.is_empty() else Marshalls.raw_to_base64(data), "base": rev, "version": number(menu.game.version)}
+	var io: Dictionary = _slots().get(slot, {})
+	if io.has("time") and not data.is_empty():
+		body.at = int(io.time.call()) * 1000
 	if not _web:
 		body.device = OS.get_name() + " game"
 	var r := await request("POST", _path("saves", "/" + slot), body)
@@ -266,7 +270,7 @@ func _sync_saves() -> void:
 	var r := await request("GET", _path("saves"))
 	if r.status != 200:
 		status = "THE SERVER CANNOT BE REACHED"
-		if r.status == 401:
+		if r.status == 401 and r.body.get("error") == "signed_out":
 			_signed("")
 			changed.emit()
 		return
@@ -316,7 +320,7 @@ func _sync_saves() -> void:
 				status = "A SAVE FROM ANOTHER DEVICE WAITS: LEAVE THE MATCH"
 				continue
 			io.write.call(data)
-			_note(slot, rev, data)
+			_note(slot, rev, data, int(remote.get("updated", 0)))
 			reload = true
 		elif data.is_empty():
 			await _put(slot, local, rev)
@@ -326,7 +330,7 @@ func _sync_saves() -> void:
 				await _put(slot, local, rev)
 			elif pick == 2:
 				io.write.call(data)
-				_note(slot, rev, data)
+				_note(slot, rev, data, int(remote.get("updated", 0)))
 				reload = true
 		else:
 			status = "SAVED DIFFERENTLY ON ANOTHER DEVICE"
@@ -335,6 +339,14 @@ func _sync_saves() -> void:
 			_cfg().reload.call()
 		if menu.page == "main":
 			menu.show_main()
+
+
+## when a save that came from another device was made there (unix seconds); 0: it was made here
+func saved_at(slot: String, data: PackedByteArray) -> int:
+	if not signed():
+		return 0
+	var st: Dictionary = _mine().slots.get(slot, {})
+	return int(st.get("at", 0)) / 1000 if st.get("hash", "") == _hash(data) else 0
 
 
 ## while playing: send what changed here
